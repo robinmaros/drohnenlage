@@ -1290,7 +1290,13 @@ $('#mWake').onchange = e => {
 document.addEventListener('click', function once() { if (wakeWanted) requestWake(); unlockAudio(); document.removeEventListener('click', once); });
 
 /* ================= Start ================= */
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
+  // Neue Version aktiv geworden -> einmal neu laden, damit alle Dateien zusammenpassen
+  let reloaded = false;
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
+}
 setConn(false);
 startGate();
 })();
