@@ -539,7 +539,7 @@ const configured = !!(CFG.apiKey && CFG.databaseURL);
 const TASK_TTL = 12 * 3600e3;
 const normPing = s => { const v = s.val() || {}; return { id: s.key, ...v, track: parseJSON(v.track, []) }; };
 const PING_TTL = 4 * 3600e3, BEARING_TTL = 15 * 60e3, USER_GONE = 30 * 60e3;
-let fb = null, fbReady = null, joinReq = null;
+let fb = null, fbReady = null, joinReq = null, autoJoin = false;
 const R = { key: null, unsub: [], joinedAt: 0 };
 
 async function sha256(t) {
@@ -654,7 +654,7 @@ setInterval(() => {
 function send(m) {
   if (!fb || !R.key) return false;
   const uid = fb.uid, name = S.me.name, ts = FB.serverTimestamp();
-  const fail = e => toast('⚠️ Nicht möglich: ' + (/permission/i.test(e.message) ? 'keine Berechtigung (evtl. sind die Datenbank-Regeln in Firebase nicht aktuell)' : e.message));
+  const fail = e => toast('⚠️ Nicht möglich: ' + (/permission/i.test(e.message) ? 'keine Berechtigung (abgemeldet oder Datenbank-Regeln nicht aktuell)' : e.message));
   switch (m.t) {
     case 'pos':
       FB.update(rref('users/' + uid), { name, online: true, lat: m.lat, lng: m.lng, acc: m.acc ?? null, heading: m.heading ?? null, ts }).catch(() => {});
@@ -815,9 +815,55 @@ $('#jGo').onclick = () => {
     // automatisch wieder beitreten
     S.me.name = sess.name;
     joinReq = { t: 'join', code: sess.code, password: sess.password, name: sess.name, clientId, ownerKey: store.get('ownerKeys', {})[sess.code] };
-    doJoin(joinReq, false);
+    autoJoin = true;
   }
 })();
+/* ---------- Zugangssperre: Benutzername + Passwort ---------- */
+// Die Prüfung macht die Datenbank: Nur der richtige Hash passt zu dem geheimen Wert "appSecret",
+// der weder im Code steht noch lesbar ist.
+const loginHash = (u, p) => sha256('drohnenlage-zugang|' + u.trim().toUpperCase() + '|' + p.trim().toUpperCase());
+const withTimeout = (pr, ms) => Promise.race([pr, new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), ms))]);
+async function isMember() {
+  await fbInit();
+  await withTimeout(FB.get(FB.ref(fb.db, 'gate')), 10000); // wirft "permission denied", wenn nicht angemeldet
+  return true;
+}
+function showLogin(msg) {
+  $('#loginWait').classList.add('hidden'); $('#loginForm').classList.remove('hidden');
+  $('#login').classList.remove('hidden');
+  if (msg) { $('#lErr').textContent = msg; $('#lErr').classList.remove('hidden'); }
+}
+async function startGate() {
+  if (!configured) return showLogin('Die App ist noch nicht eingerichtet: In config.js fehlen die Firebase-Daten.');
+  try { await isMember(); }
+  catch (e) { return showLogin(/timeout|network|offline/i.test(e.message) ? 'Keine Verbindung zum Server. Bitte Internet prüfen.' : ''); }
+  $('#login').classList.add('hidden');
+  if (autoJoin) doJoin(joinReq, false);
+}
+$('#lGo').onclick = async () => {
+  unlockAudio();
+  const u = $('#lUser').value, p = $('#lPw').value, btn = $('#lGo');
+  if (!u.trim() || !p.trim()) { $('#lErr').textContent = 'Bitte Benutzername und Passwort eingeben.'; $('#lErr').classList.remove('hidden'); return; }
+  btn.disabled = true; btn.textContent = 'Prüfe…'; $('#lErr').classList.add('hidden');
+  try {
+    await fbInit();
+    await withTimeout(FB.set(FB.ref(fb.db, 'members/' + fb.uid), await loginHash(u, p)), 10000);
+    $('#login').classList.add('hidden'); $('#lPw').value = '';
+    if (autoJoin) doJoin(joinReq, false);
+  } catch (e) {
+    $('#lErr').textContent = /timeout|network|offline/i.test(e.message) ? 'Keine Verbindung zum Server.' : 'Benutzername oder Passwort falsch.';
+    $('#lErr').classList.remove('hidden');
+  } finally { btn.disabled = false; btn.textContent = 'Anmelden'; }
+};
+$('#lPw').addEventListener('keydown', e => { if (e.key === 'Enter') $('#lGo').click(); });
+$('#mLogout').onclick = async () => {
+  if (!confirm('Abmelden? Danach sind Benutzername und Passwort wieder nötig.')) return;
+  store.set('session', null);
+  await leaveRoom();
+  try { await FB.remove(FB.ref(fb.db, 'members/' + fb.uid)); } catch {}
+  location.href = location.pathname;
+};
+
 async function doJoin(req, interactive) {
   const btn = $('#jGo');
   btn.disabled = true; btn.dataset.label ||= btn.textContent; btn.textContent = 'Verbinde…';
@@ -1157,5 +1203,5 @@ document.addEventListener('click', function once() { if (wakeWanted) requestWake
 /* ================= Start ================= */
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 setConn(false);
-if (!configured) { $('#jErr').textContent = 'Die App ist noch nicht eingerichtet: In config.js fehlen die Firebase-Daten (siehe Anleitung).'; $('#jErr').classList.remove('hidden'); }
+startGate();
 })();

@@ -6,6 +6,9 @@ zum Startbildschirm hinzufügen. **Komplett kostenlos:** Die App liegt auf GitHu
 laufen über Google Firebase im Gratis-Tarif „Spark“, ohne Kreditkarte.
 
 ## Funktionen
+- **Zugangssperre:** Beim ersten Start braucht jedes Gerät den gemeinsamen Benutzernamen und das Passwort.
+  Die Prüfung macht die Datenbank; im Code steht kein Passwort. Groß-/Kleinschreibung spielt keine Rolle.
+  Abmelden geht über das Menü.
 - **Karte:** OpenStreetMap, Satellit und Topografisch, umschaltbar oben rechts
 - **Live-Ortung** aller Teilnehmer über das Handy-GPS, mit **Blickrichtungskegel** (Kompass)
 - **Kompass** unten links. Antippen aktiviert ihn, beim iPhone nötig.
@@ -41,6 +44,11 @@ laufen über Google Firebase im Gratis-Tarif „Spark“, ohne Kreditkarte.
    Einen Namen eingeben (kein Hosting nötig) und auf „App registrieren“ klicken.
    Die angezeigten Werte (`apiKey`, `authDomain`, `databaseURL`, `projectId`, `appId`) in **`public/config.js`** eintragen.
    Fehlt `databaseURL`, steht sie oben in der Realtime Database (`https://…firebasedatabase.app`).
+
+6. **Zugangssperre:** Im Reiter **„Daten“** der Realtime Database mit **+** einen Eintrag direkt unter der
+   obersten Ebene anlegen: Schlüssel `appSecret`, Wert = SHA-256 von `drohnenlage-zugang|BENUTZERNAME|PASSWORT`
+   (alles in Großbuchstaben). Der Wert steht **nicht** im Repository; ihn gibt es nur beim Administrator.
+   Wird der Wert geändert, sind alle Geräte abgemeldet und brauchen die neuen Zugangsdaten.
 
 ### 2. GitHub Pages (Webseite)
 1. Ein Repository auf github.com anlegen, z. B. `drohnenlage`, und die Projektdateien hochladen.

@@ -61,6 +61,21 @@
 
 <div id="toasts"></div>
 
+<!-- Anmeldung (Zugangssperre) -->
+<section id="login" class="overlay">
+  <div class="card">
+    <div class="logo"><img src="icon.svg" alt=""><h1>Drohnenlage</h1></div>
+    <p class="muted small">Zugang nur für berechtigte Einsatzkräfte.</p>
+    <div id="loginForm" class="hidden">
+      <label>Benutzername<input id="lUser" maxlength="40" autocomplete="username" autocapitalize="characters" autocorrect="off" spellcheck="false"></label>
+      <label>Passwort<input id="lPw" type="password" maxlength="100" autocomplete="current-password"></label>
+      <p id="lErr" class="err hidden"></p>
+      <button id="lGo" class="primary">Anmelden</button>
+    </div>
+    <p id="loginWait" class="muted">Prüfe Zugang…</p>
+  </div>
+</section>
+
 <!-- Beitreten -->
 <section id="join" class="overlay">
   <div class="card">
@@ -187,6 +202,7 @@
     <label class="check"><input id="mSound" type="checkbox" checked> Ton &amp; Vibration bei Drohnensichtung</label>
     <button id="mClear" class="secondary danger-text hidden">🗑 Alle Pings &amp; Peilungen löschen</button>
     <button id="mLeave" class="secondary danger-text">Raum verlassen</button>
+    <button id="mLogout" class="secondary danger-text">Abmelden (Gerät sperren)</button>
   </div>
   <p class="muted tiny">Hinweis: Der Standort wird nur gesendet, solange die App geöffnet und der Bildschirm an ist.</p>
 </section>
