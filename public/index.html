@@ -83,6 +83,8 @@
     <div class="logo"><img src="icon.svg" alt=""><h1>Drohnenlage</h1></div>
     <p class="muted small">Lagekarte für die Koordination bei Drohnensichtungen.</p>
     <label>Dein Name / Rufname<input id="jName" maxlength="30" autocomplete="nickname" placeholder="z. B. Team Nord 1"></label>
+    <div class="muted small" style="margin-top:4px">Deine Einheit</div>
+    <div id="jUnit" class="units"></div>
     <div class="tabs">
       <button class="tab active" data-tab="join">Raum beitreten</button>
       <button class="tab" data-tab="create">Raum erstellen</button>
@@ -176,7 +178,7 @@
   <header><h2>Person hinschicken</h2><button class="close">✕</button></header>
   <p class="small">Ziel: <b id="assignWhat"></b></p>
   <label>Unterwegs mit
-    <select id="aMode"><option value="car">🚗 Auto</option><option value="foot">🚶 Zu Fuß</option><option value="bike">🚲 Fahrrad</option></select>
+    <select id="aMode"><option value="auto">⚙ Automatisch nach Einheit</option><option value="car">🚗 Auto</option><option value="foot">🚶 Zu Fuß</option><option value="bike">🚲 Fahrrad</option></select>
   </label>
   <div id="assignList"></div>
   <p class="muted tiny">Die Person bekommt einen Alarm, sieht die Straßenroute auf der Karte und kann die Navigation starten.</p>
@@ -203,6 +205,8 @@
   </div>
   <div class="col">
     <button id="mShare" class="secondary">🔗 Einladungslink teilen</button>
+    <label>Meine Einheit<select id="mUnit"></select></label>
+    <label>Kartendarstellung<select id="mDark"><option value="auto">🌓 Automatisch (wie Handy)</option><option value="light">☀️ Hell</option><option value="dark">🌙 Dunkel</option></select></label>
     <label class="check"><input id="mWake" type="checkbox"> Bildschirm anlassen</label>
     <label class="check"><input id="mFollow" type="checkbox" checked> Karte folgt meiner Position</label>
     <label class="check"><input id="mSound" type="checkbox" checked> Ton &amp; Vibration bei Drohnensichtung</label>

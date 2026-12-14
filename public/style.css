@@ -176,3 +176,14 @@ details summary { cursor: pointer; font-weight: 600; margin: 12px 0 4px; }
 .bb { margin-left: 6px; padding: 4px 9px; border-radius: 8px; background: rgba(0,0,0,.2); font-weight: 700; color: inherit; }
 .bb:disabled { opacity: .4; }
 #aimElev { margin-top: 4px; }
+
+/* Einheiten */
+.units { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 6px 0 4px; }
+.unit-btn { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 2px; border-radius: 10px; background: var(--bg); border: 2px solid var(--line); font-size: 11px; line-height: 1.2; }
+.unit-btn span { font-size: 22px; }
+.unit-btn.sel { border-color: var(--blue); background: #1e3a8a; }
+.um .dot.unit { width: 30px; height: 30px; margin: -15px 0 0 -15px; border-width: 3px; display: flex; align-items: center; justify-content: center; font-size: 17px; line-height: 1; }
+.um .dot.unit + .lbl { top: calc(50% + 17px); }
+/* Dunkle Karte: nur Straßenkarten invertieren und Farbton zurückdrehen (Satellit und Zonen bleiben unverändert) */
+.dark-map .street-tiles { filter: invert(1) hue-rotate(180deg) brightness(.95) contrast(.9) saturate(.6); }
+.dark-map { background: #111827; }

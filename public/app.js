@@ -9,6 +9,13 @@ const KINDS = {
   team:    { label: 'Posten',   emoji: '🚩', color: '#22c55e' },
   info:    { label: 'Info',     emoji: 'ℹ️', color: '#3b82f6' },
 };
+const UNITS = {
+  mot:    { label: 'MOT', long: 'MOT (Fahrzeug)', emoji: '🚓', mode: 'car' },
+  jammer: { label: 'Jammer-MOT', long: 'Jammer-MOT (HP 47)', emoji: '📡', mode: 'car' },
+  fuss:   { label: 'Fußstreife', long: 'Fußstreife', emoji: '🚶', mode: 'foot' },
+  leit:   { label: 'Leitstelle', long: 'Leitstelle', emoji: '🏢', mode: 'car' },
+};
+const unitOf = u => UNITS[u && u.unit] || null;
 const ALERT_KINDS = ['drone', 'pilot']; // lösen Alarm aus und zeigen Uhrzeit auf der Karte
 const MODES = { car: { label: 'Auto', osrm: 'routed-car', g: 'driving', a: 'd' }, foot: { label: 'Zu Fuß', osrm: 'routed-foot', g: 'walking', a: 'w' }, bike: { label: 'Fahrrad', osrm: 'routed-bike', g: 'bicycling', a: 'd' } };
 const BEARING_LEN = 12000; // Länge der Peillinie in m
@@ -89,9 +96,9 @@ function alarm() {
 /* ================= Karte ================= */
 const map = L.map('map', { zoomControl: false, attributionControl: true }).setView([CGN.lat, CGN.lng], 13);
 const base = {
-  'Karte (OpenStreetMap)': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap-Mitwirkende' }),
+  'Karte (OpenStreetMap)': L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap-Mitwirkende', className: 'street-tiles' }),
   'Satellit (Esri)': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', { maxZoom: 19, attribution: 'Bilder © Esri, Maxar, Earthstar Geographics' }),
-  'Topografisch': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { maxZoom: 17, attribution: '© OpenStreetMap-Mitwirkende, SRTM | © OpenTopoMap (CC-BY-SA)' }),
+  'Topografisch': L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { maxZoom: 17, attribution: '© OpenStreetMap-Mitwirkende, SRTM | © OpenTopoMap (CC-BY-SA)', className: 'street-tiles' }),
 };
 base[store.get('layer', 'Karte (OpenStreetMap)')]?.addTo(map) || base['Karte (OpenStreetMap)'].addTo(map);
 map.on('baselayerchange', e => store.set('layer', e.name));
@@ -126,7 +133,8 @@ let selfMarker = null, selfAcc = null;
 map.on('dragstart', () => { if (S.follow) { S.follow = false; $('#mFollow').checked = false; } });
 
 /* ---------- Nutzer-Marker mit Blickrichtungskegel ---------- */
-function userIcon(name, color, heading, cls) {
+function userIcon(name, color, heading, cls, unit) {
+  const un = UNITS[unit];
   const cone = heading == null ? '' :
     `<svg class="cone" viewBox="0 0 100 100" style="transform:rotate(${heading}deg)">
        <defs><radialGradient id="g${cls}${Math.round(heading)}" cx="50" cy="50" r="48" gradientUnits="userSpaceOnUse">
@@ -135,7 +143,7 @@ function userIcon(name, color, heading, cls) {
        <line x1="50" y1="50" x2="50" y2="2" stroke="${color}" stroke-width="1.5" stroke-dasharray="3 2"/></svg>`;
   return L.divIcon({
     className: 'um-icon', iconSize: [120, 120], iconAnchor: [60, 60],
-    html: `<div class="um ${cls}">${cone}<div class="dot" style="background:${color}"></div><div class="lbl">${esc(name)}</div></div>`,
+    html: `<div class="um ${cls}">${cone}<div class="dot${un ? ' unit' : ''}" style="background:${un ? '#0b1220' : color};border-color:${un ? color : '#fff'}">${un ? un.emoji : ''}</div><div class="lbl">${esc(name)}</div></div>`,
   });
 }
 
@@ -144,19 +152,20 @@ function renderUser(u) {
   let m = markers.users.get(u.id);
   if (u.lat == null) { if (m) { lyr.users.removeLayer(m.marker); markers.users.delete(u.id); } return; }
   const stale = !u.online || now() - u.ts > 90e3;
-  const key = `${u.name}|${u.heading == null ? 'x' : Math.round(u.heading / 2)}|${stale}`;
+  const key = `${u.name}|${u.unit}|${u.heading == null ? 'x' : Math.round(u.heading / 2)}|${stale}`;
   if (!m) {
     const marker = L.marker([u.lat, u.lng], { zIndexOffset: 500 }).addTo(lyr.users);
     marker.bindPopup(() => userPopup(S.users.get(u.id)));
     m = { marker, key: '' }; markers.users.set(u.id, m);
   }
   m.marker.setLatLng([u.lat, u.lng]);
-  if (m.key !== key) { m.marker.setIcon(userIcon(u.name, colorFor(u.id), u.heading, stale ? 'stale' : '')); m.key = key; }
+  if (m.key !== key) { m.marker.setIcon(userIcon(u.name, colorFor(u.id), u.heading, stale ? 'stale' : '', u.unit)); m.key = key; }
 }
 function userPopup(u) {
   if (!u) return '';
   const rel = S.pos && u.lat != null ? `<br>${fmtDist(dist(S.pos, u))} entfernt, Richtung ${fmtH(brg(S.pos, u))}` : '';
-  return `<b>${esc(u.name)}</b><br>Blickrichtung: ${u.heading == null ? 'unbekannt' : fmtH(u.heading)}${rel}
+  const un = unitOf(u);
+  return `<b>${un ? un.emoji + ' ' : ''}${esc(u.name)}</b>${un ? `<br><span class="muted">${un.long}</span>` : ''}<br>Blickrichtung: ${u.heading == null ? 'unbekannt' : fmtH(u.heading)}${rel}
     <br><span class="muted">Genauigkeit ±${Math.round(u.acc || 0)} m · ${u.ts ? ago(u.ts) : '–'}${u.online ? '' : ' · offline'}</span>`;
 }
 
@@ -164,7 +173,7 @@ let selfKey = '';
 function renderSelf() {
   if (!S.pos) return;
   const h = heading();
-  const key = `${S.me.name}|${h == null ? 'x' : Math.round(h / 2)}`;
+  const key = `${S.me.name}|${S.me.unit}|${h == null ? 'x' : Math.round(h / 2)}`;
   if (!selfMarker) {
     selfAcc = L.circle([S.pos.lat, S.pos.lng], { radius: S.pos.acc || 0, color: '#3b82f6', weight: 1, fillOpacity: 0.08, interactive: false }).addTo(lyr.users);
     selfMarker = L.marker([S.pos.lat, S.pos.lng], { zIndexOffset: 1000 }).addTo(lyr.users);
@@ -173,7 +182,7 @@ function renderSelf() {
   }
   selfMarker.setLatLng([S.pos.lat, S.pos.lng]);
   selfAcc.setLatLng([S.pos.lat, S.pos.lng]).setRadius(S.pos.acc || 0);
-  if (key !== selfKey) { selfMarker.setIcon(userIcon(S.me.name || 'Ich', '#2563eb', h, 'self')); selfKey = key; }
+  if (key !== selfKey) { selfMarker.setIcon(userIcon(S.me.name || 'Ich', '#2563eb', h, 'self', S.me.unit)); selfKey = key; }
 }
 
 /* ---------- Pings ---------- */
@@ -593,7 +602,7 @@ const rref = p => FB.ref(fb.db, `rooms/${R.key}${p ? '/' + p : ''}`);
 function presence() {
   const u = rref('users/' + fb.uid);
   FB.onDisconnect(u).update({ online: false, offlineAt: FB.serverTimestamp() });
-  FB.update(u, { name: S.me.name, online: true }).catch(() => {});
+  FB.update(u, { name: S.me.name, unit: S.me.unit || null, online: true }).catch(() => {});
 }
 function sysChat(text) {
   FB.push(rref('chat'), { text, sys: true, by: fb.uid, name: S.me.name, ts: FB.serverTimestamp() }).catch(() => {});
@@ -633,7 +642,7 @@ async function fbJoin(req) {
   // Live-Abos
   const fresh = ts => ts > R.joinedAt - 1000;
   const on = (fn, q, cb) => R.unsub.push(fn(q, cb));
-  const usr = s => { const v = s.val() || {}; return { id: s.key, name: v.name || '?', lat: v.lat ?? null, lng: v.lng ?? null, acc: v.acc ?? null, heading: v.heading ?? null, ts: v.ts || 0, online: !!v.online, offlineAt: v.offlineAt || 0 }; };
+  const usr = s => { const v = s.val() || {}; return { id: s.key, name: v.name || '?', lat: v.lat ?? null, lng: v.lng ?? null, acc: v.acc ?? null, heading: v.heading ?? null, ts: v.ts || 0, online: !!v.online, offlineAt: v.offlineAt || 0, unit: v.unit || null }; };
   const userEvt = s => { const u = usr(s); if (!u.online && now() - u.offlineAt > USER_GONE) return onMsg({ t: 'user:left', id: u.id }); onMsg({ t: 'user', user: u }); };
   on(FB.onChildAdded, rref('users'), userEvt);
   on(FB.onChildChanged, rref('users'), userEvt);
@@ -796,6 +805,8 @@ function onJoined(m) {
   $('#roomName').textContent = m.room.name;
   $('#menuTitle').textContent = m.room.name;
   $('#menuCode').textContent = m.room.code;
+  if (S.me.unit) $('#mUnit').value = S.me.unit;
+  else setTimeout(() => { openSheet('sheetMenu'); toast('Bitte wähle im Menü deine Einheit (MOT, Jammer-MOT, Fußstreife, Leitstelle).', true); }, 1200);
   renderCount();
   $('#join').classList.add('hidden');
   sendPos();
@@ -819,7 +830,10 @@ $('#jGo').onclick = () => {
   if (!name) return err('Bitte einen Namen eingeben.');
   if (pw.length < 4) return err('Das Passwort muss mindestens 4 Zeichen haben.');
   $('#jErr').classList.add('hidden');
+  const unit = $('#jUnit .unit-btn.sel')?.dataset.unit;
+  if (!unit) return err('Bitte deine Einheit wählen.');
   S.me.name = name; store.set('name', name);
+  S.me.unit = unit; store.set('unit', unit);
   if (joinTab === 'create') joinReq = { t: 'create', roomName: $('#jRoomName').value.trim(), password: pw, name, clientId };
   else {
     const code = $('#jCode').value.trim().toUpperCase();
@@ -1094,6 +1108,31 @@ $('#dStart').onclick = () => {
 };
 function endDraw() { S.pickMode = null; draft.pts = []; lyr.draft.clearLayers(); setBanner(null); }
 
+/* ---------- Einheit wählen ---------- */
+$('#jUnit').innerHTML = Object.entries(UNITS).map(([k, v]) => `<button type="button" class="unit-btn" data-unit="${k}"><span>${v.emoji}</span>${v.label}</button>`).join('');
+const markUnit = k => $$('#jUnit .unit-btn').forEach(b => b.classList.toggle('sel', b.dataset.unit === k));
+$$('#jUnit .unit-btn').forEach(b => b.onclick = () => markUnit(b.dataset.unit));
+markUnit(store.get('unit', null));
+S.me.unit = store.get('unit', null);
+$('#mUnit').innerHTML = '<option value="" disabled>– bitte wählen –</option>' + Object.entries(UNITS).map(([k, v]) => `<option value="${k}">${v.emoji} ${v.long}</option>`).join('');
+$('#mUnit').value = S.me.unit || '';
+$('#mUnit').onchange = e => {
+  S.me.unit = e.target.value; store.set('unit', S.me.unit); markUnit(S.me.unit);
+  if (fb && R.key) FB.update(rref('users/' + fb.uid), { unit: S.me.unit }).catch(() => {});
+  selfKey = ''; renderSelf(); toast(`Einheit: ${UNITS[S.me.unit].long}`);
+};
+
+/* ---------- Dunkle Karte ---------- */
+const darkMQ = window.matchMedia('(prefers-color-scheme: dark)');
+function applyDark() {
+  const v = store.get('darkMap', 'auto');
+  $('#mDark').value = v;
+  map.getContainer().classList.toggle('dark-map', v === 'dark' || (v === 'auto' && darkMQ.matches));
+}
+$('#mDark').onchange = e => { store.set('darkMap', e.target.value); applyDark(); };
+if (darkMQ.addEventListener) darkMQ.addEventListener('change', applyDark);
+applyDark();
+
 /* ---------- Auftrag vergeben ---------- */
 function openAssign(at) {
   S.assignAt = at;
@@ -1106,14 +1145,15 @@ function openAssign(at) {
     const busy = S.tasks.get(u.id) ? ' · hat schon einen Auftrag' : '';
     return `<button class="list-item assign-btn" data-act="assign-to" data-id="${u.id}">
       <span class="sw" style="background:${u.id === S.me.id ? '#2563eb' : colorFor(u.id)}"></span>
-      <div class="grow"><b>${esc(u.id === S.me.id ? u.name + ' (ich)' : u.name)}</b><div class="muted tiny">${d}${busy}</div></div><span>➜</span></button>`;
+      <div class="grow"><b>${unitOf(u) ? unitOf(u).emoji + ' ' : ''}${esc(u.id === S.me.id ? u.name + ' (ich)' : u.name)}</b><div class="muted tiny">${unitOf(u) ? unitOf(u).label + ' · ' : ''}${d}${busy}</div></div><span>➜</span></button>`;
   }).join('') || '<p class="muted">Niemand online.</p>';
   $$('.sheet').forEach(s => s.classList.remove('open'));
   $('#sheetAssign').classList.add('open');
 }
 async function assignTo(uid) {
   const at = S.assignAt; if (!at) return;
-  const mode = $('#aMode').value;
+  const sel = $('#aMode').value;
+  const mode = sel === 'auto' ? (unitOf(S.users.get(uid))?.mode || 'car') : sel;
   closeSheets();
   toast(`Route für ${userName(uid)} wird berechnet…`);
   const from = userPos(uid);
@@ -1251,7 +1291,7 @@ function refreshUsers(force) {
     const self = u.id === S.me.id;
     const rel = !self && S.pos && u.lat != null ? `${fmtDist(dist(S.pos, u))} · ${fmtH(brg(S.pos, u))}` : self ? 'du' : 'keine Position';
     return `<div class="list-item" data-act="goto-user" data-id="${u.id}"><span class="sw" style="background:${self ? '#2563eb' : colorFor(u.id)};opacity:${u.online ? 1 : .4}"></span>
-      <div class="grow"><b>${esc(u.name)}</b>${u.online ? '' : ' <span class="muted tiny">(offline)</span>'}
+      <div class="grow"><b>${unitOf(u) ? unitOf(u).emoji + ' ' : ''}${esc(u.name)}</b>${unitOf(u) ? ` <span class="muted tiny">${unitOf(u).label}</span>` : ''}${u.online ? '' : ' <span class="muted tiny">(offline)</span>'}
       <div class="muted tiny">${rel}${u.heading != null ? ` · blickt ${fmtH(u.heading)}` : ''}${u.ts ? ' · ' + ago(u.ts) : ''}</div></div></div>`;
   }).join('');
 }
