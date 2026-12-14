@@ -1,0 +1,18 @@
+{
+  "name": "drohnenlage",
+  "version": "1.0.0",
+  "description": "Lagekarte zur Koordination bei Drohnensichtungen: Live-Standorte mit Blickrichtung, Pings, Peilungen, Kilometerringe, Chat.",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "leaflet": "^1.9.4",
+    "ws": "^8.18.0"
+  }
+}

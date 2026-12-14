@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b1220">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Drohnenlage">
+<title>Drohnenlage</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="map"></div>
+
+<!-- Kopfzeile -->
+<header id="topbar">
+  <button id="usersBtn" class="pill" title="Teilnehmer">
+    <span id="conn" class="led off"></span>
+    <span id="roomName">–</span>
+    <span class="muted">·</span>
+    <span id="userCount">0</span>&nbsp;👤
+  </button>
+  <button id="menuBtn" class="icon-btn" title="Menü">☰</button>
+</header>
+
+<div id="banner" class="hidden"><span id="bannerText"></span><button id="bannerClose">✕</button></div>
+
+<!-- Kompass -->
+<button id="compass" title="Kompass (antippen zum Aktivieren)">
+  <svg id="rose" viewBox="0 0 100 100" aria-hidden="true">
+    <circle cx="50" cy="50" r="47" class="rose-bg"/>
+    <g class="ticks"></g>
+    <text x="50" y="17" class="c-n">N</text>
+    <text x="85" y="54" class="c-l">O</text>
+    <text x="50" y="91" class="c-l">S</text>
+    <text x="15" y="54" class="c-l">W</text>
+  </svg>
+  <svg id="index" viewBox="0 0 100 100" aria-hidden="true"><path d="M50 1 L44 11 L56 11 Z"/></svg>
+  <div id="headingText"><b>---°</b><small>tippen</small></div>
+</button>
+
+<!-- Aktionsknöpfe -->
+<nav id="fabs">
+  <button class="fab" id="fabCenter" title="Auf mich zentrieren">◎</button>
+  <button class="fab" id="fabRings" title="Kilometerringe">⭕</button>
+  <button class="fab" id="fabChat" title="Chat">💬<span id="chatBadge" class="badge hidden">0</span></button>
+  <button class="fab big warn" id="fabAim" title="Peilung (Blickrichtung senden)">🧭</button>
+  <button class="fab big danger" id="fabPing" title="Ping / Sichtung setzen">📍</button>
+</nav>
+
+<div id="toasts"></div>
+
+<!-- Beitreten -->
+<section id="join" class="overlay">
+  <div class="card">
+    <div class="logo"><img src="icon.svg" alt=""><h1>Drohnenlage</h1></div>
+    <p class="muted small">Lagekarte für die Koordination bei Drohnensichtungen.</p>
+    <label>Dein Name / Rufname<input id="jName" maxlength="30" autocomplete="nickname" placeholder="z. B. Team Nord 1"></label>
+    <div class="tabs">
+      <button class="tab active" data-tab="join">Raum beitreten</button>
+      <button class="tab" data-tab="create">Raum erstellen</button>
+    </div>
+    <div data-pane="join">
+      <label>Raum-Code<input id="jCode" maxlength="12" autocapitalize="characters" placeholder="z. B. K7Q2PX"></label>
+    </div>
+    <div data-pane="create" class="hidden">
+      <label>Raumname<input id="jRoomName" maxlength="40" placeholder="z. B. CGN Einsatz"></label>
+    </div>
+    <label>Raum-Passwort<input id="jPw" type="password" maxlength="100" placeholder="mind. 4 Zeichen"></label>
+    <p id="jErr" class="err hidden"></p>
+    <button id="jGo" class="primary">Beitreten</button>
+    <p class="muted tiny">Beim Beitreten wird dein Standort und deine Blickrichtung mit allen im Raum geteilt, solange die App offen ist.</p>
+  </div>
+</section>
+
+<!-- Peil-Modus -->
+<section id="aim" class="overlay hidden">
+  <video id="aimVideo" playsinline muted autoplay></video>
+  <svg id="crosshair" viewBox="0 0 100 100"><circle cx="50" cy="50" r="18"/><path d="M50 0V36M50 64V100M0 50H36M64 50H100"/></svg>
+  <div class="aim-top">
+    <div id="aimHeading">---°</div>
+    <div id="aimSub" class="muted">Handy wie zum Fotografieren auf die Drohne richten</div>
+  </div>
+  <div class="aim-bottom">
+    <input id="aimNote" maxlength="200" placeholder="Notiz (optional), z. B. „tief, Richtung Rollfeld“">
+    <div class="row">
+      <button id="aimCancel" class="secondary">Abbrechen</button>
+      <button id="aimSend" class="primary warnbg">Peilung senden</button>
+    </div>
+  </div>
+</section>
+
+<!-- Sheets -->
+<section id="sheetPing" class="sheet">
+  <header><h2>Ping setzen</h2><button class="close">✕</button></header>
+  <div class="kinds"></div>
+  <input id="pingNote" maxlength="200" placeholder="Notiz (optional), z. B. Höhe, Farbe, Flugrichtung">
+  <div class="col">
+    <button id="pingHere" class="primary hidden">Hier setzen</button>
+    <button id="pingMyPos" class="primary">An meiner Position</button>
+    <button id="pingPick" class="secondary">Auf der Karte wählen</button>
+  </div>
+  <p class="muted tiny">Tipp: Lange auf die Karte drücken setzt einen Ping direkt an dieser Stelle.</p>
+</section>
+
+<section id="sheetChat" class="sheet tall">
+  <header><h2>Chat</h2><button class="close">✕</button></header>
+  <div id="chatList"></div>
+  <form id="chatForm"><input id="chatInput" maxlength="500" placeholder="Nachricht…" autocomplete="off"><button class="primary">Senden</button></form>
+</section>
+
+<section id="sheetRings" class="sheet tall">
+  <header><h2>Kilometerringe</h2><button class="close">✕</button></header>
+  <div id="ringList"></div>
+  <details id="ringNew" open>
+    <summary>Neue Ringe anlegen</summary>
+    <label>Bezeichnung<input id="rName" maxlength="40" placeholder="z. B. Flughafen"></label>
+    <label>Mittelpunkt
+      <select id="rCenter">
+        <option value="cgn">Flughafen Köln/Bonn</option>
+        <option value="me">Meine Position</option>
+        <option value="mapcenter">Kartenmitte</option>
+        <option value="pick">Auf Karte tippen</option>
+        <option value="drone">Automatisch: neueste Drohnensichtung</option>
+      </select>
+    </label>
+    <label>Radien
+      <select id="rMode">
+        <option value="auto">Automatisch (Anzahl × Abstand)</option>
+        <option value="manual">Selbst festlegen</option>
+      </select>
+    </label>
+    <div id="rAuto" class="row">
+      <label>Anzahl<input id="rCount" type="number" min="1" max="30" value="5"></label>
+      <label>Abstand (km)<input id="rStep" type="number" min="0.1" max="50" step="0.1" value="1"></label>
+    </div>
+    <label id="rManual" class="hidden">Radien in km<input id="rList" placeholder="0,5; 1; 2; 5; 10"></label>
+    <label>Farbe<input id="rColor" type="color" value="#f97316"></label>
+    <label id="rSharedWrap" class="check"><input id="rShared" type="checkbox" checked> Für alle im Raum (fest)</label>
+    <p id="rHint" class="muted tiny"></p>
+    <button id="rAdd" class="primary">Ringe hinzufügen</button>
+  </details>
+</section>
+
+<section id="sheetUsers" class="sheet tall">
+  <header><h2>Teilnehmer</h2><button class="close">✕</button></header>
+  <div id="userList"></div>
+</section>
+
+<section id="sheetMenu" class="sheet">
+  <header><h2 id="menuTitle">Raum</h2><button class="close">✕</button></header>
+  <div class="room-info">
+    <div>Code: <b id="menuCode" class="mono"></b> <span id="ownerTag" class="tag hidden">Besitzer</span></div>
+  </div>
+  <div class="col">
+    <button id="mShare" class="secondary">🔗 Einladungslink teilen</button>
+    <label class="check"><input id="mWake" type="checkbox"> Bildschirm anlassen</label>
+    <label class="check"><input id="mFollow" type="checkbox" checked> Karte folgt meiner Position</label>
+    <label class="check"><input id="mSound" type="checkbox" checked> Ton &amp; Vibration bei Drohnensichtung</label>
+    <button id="mClear" class="secondary danger-text hidden">🗑 Alle Pings &amp; Peilungen löschen</button>
+    <button id="mLeave" class="secondary danger-text">Raum verlassen</button>
+  </div>
+  <p class="muted tiny">Hinweis: Der Standort wird nur gesendet, solange die App geöffnet und der Bildschirm an ist.</p>
+</section>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
