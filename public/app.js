@@ -95,14 +95,32 @@ const base = {
 };
 base[store.get('layer', 'Karte (OpenStreetMap)')]?.addTo(map) || base['Karte (OpenStreetMap)'].addTo(map);
 map.on('baselayerchange', e => store.set('layer', e.name));
-L.control.layers(base, null, { position: 'topright' }).addTo(map);
+// Offizielle Geozonen für Drohnen (DFS/BMDV „dipul“), Lizenz CC BY-ND 4.0 – unverändert eingeblendet
+const DIPUL = 'Geozonen: © DFS, BMDV (dipul.de), CC BY-ND 4.0';
+const zone = layers => L.tileLayer.wms('https://uas-betrieb.de/geoservices/dipul/wms', { layers, format: 'image/png', transparent: true, version: '1.3.0', opacity: 0.6, attribution: DIPUL, maxZoom: 19 });
+const overlays = {
+  '🚫 Drohnen-Sperrzone Flughäfen': zone('flughaefen'),
+  '🛬 Kontrollzonen': zone('kontrollzonen'),
+  '⛔ Flugbeschränkungsgebiete': zone('flugbeschraenkungsgebiete'),
+  '⏱ Temporäre Einschränkungen': zone('temporaere_betriebseinschraenkungen'),
+};
+const OV_EXTRA = {}; // wird unten um "Orte" und "Zeichnungen" ergänzt
+const layerCtl = L.control.layers(base, overlays, { position: 'topright' }).addTo(map);
+const ovOn = store.get('overlays', {});
+for (const [n, l] of Object.entries(overlays)) if (ovOn[n]) l.addTo(map);
+map.on('overlayadd overlayremove', e => { const o = store.get('overlays', {}); o[e.name] = e.type === 'overlayadd'; store.set('overlays', o); });
 L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(map);
 
 const lyr = {
   rings: L.layerGroup().addTo(map), tasks: L.layerGroup().addTo(map), tracks: L.layerGroup().addTo(map), bearings: L.layerGroup().addTo(map), fixes: L.layerGroup().addTo(map),
   pings: L.layerGroup().addTo(map), users: L.layerGroup().addTo(map), target: L.layerGroup().addTo(map),
 };
-const markers = { users: new Map(), pings: new Map(), bearings: new Map(), tracks: new Map(), tasks: new Map() };
+lyr.places = L.layerGroup(); lyr.drawings = L.layerGroup(); lyr.draft = L.layerGroup().addTo(map);
+for (const [n, l] of [['📌 Orte', lyr.places], ['✏️ Zeichnungen', lyr.drawings]]) {
+  layerCtl.addOverlay(l, n);
+  if (store.get('overlays', {})[n] !== false) l.addTo(map); // standardmäßig an
+}
+const markers = { users: new Map(), pings: new Map(), bearings: new Map(), tracks: new Map(), tasks: new Map(), places: new Map(), drawings: new Map() };
 let selfMarker = null, selfAcc = null;
 
 map.on('dragstart', () => { if (S.follow) { S.follow = false; $('#mFollow').checked = false; } });
@@ -386,10 +404,14 @@ function renderFixes() {
     const t1 = (dx * d2.y - dy * d2.x) / cr, t2 = (dx * d1.y - dy * d1.x) / cr;
     if (t1 <= 0 || t2 <= 0 || t1 > BEARING_LEN || t2 > BEARING_LEN) continue;
     const ll = { lat: a.lat + (t1 * d1.y) / ky, lng: a.lng + (t1 * d1.x) / kx };
+    // Höhe: Entfernung zum Schnittpunkt × tan(Erhebungswinkel) + Augenhöhe, gemittelt über beide Beobachter
+    const hs = [[a, t1], [b, t2]].filter(([x]) => x.elev != null && x.elev > 0 && x.elev < 85).map(([x, d]) => d * Math.tan(rad(x.elev)) + 1.5);
+    const alt = hs.length ? hs.reduce((s, v) => s + v, 0) / hs.length : null;
     L.marker([ll.lat, ll.lng], { icon: L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 15], html: '<div class="fix">✖</div>' }), zIndexOffset: 900 })
       .bindPopup(`<b>✖ Kreuzpeilung</b><br>Geschätzte Position aus Peilungen von ${esc(a.name)} und ${esc(b.name)}
+        ${alt != null ? `<br>⬆ Geschätzte Höhe: <b>ca. ${alt < 100 ? Math.round(alt / 5) * 5 : Math.round(alt / 10) * 10} m</b> <span class="muted">(grob, ±30 %)</span>` : ''}
         ${S.pos ? `<br>📏 ${fmtDist(dist(S.pos, ll))} · Richtung ${fmtH(brg(S.pos, ll))}` : ''}
-        <div class="pp-actions"><button data-act="fix-ping" data-lat="${ll.lat}" data-lng="${ll.lng}">🛸 Als Drohne melden</button>
+        <div class="pp-actions"><button data-act="fix-ping" data-lat="${ll.lat}" data-lng="${ll.lng}" data-alt="${alt != null ? Math.round(alt) : ''}">🛸 Als Drohne melden</button>
         <button data-act="assign" data-lat="${ll.lat}" data-lng="${ll.lng}" data-label="✖ Kreuzpeilung">👤 Hinschicken</button></div>`)
       .addTo(lyr.fixes);
   }
@@ -513,6 +535,7 @@ function draw() {
     $('#rose').style.transform = `rotate(${-lastRoseH}deg)`;
     $('#headingText').innerHTML = `<b>${String(Math.round(h) % 360).padStart(3, '0')}°</b><small>${card(h)}</small>`;
     $('#aimHeading').textContent = fmtH(h);
+    if (S.tilt) { const el = Math.round(S.tilt - 90); $('#aimElev').textContent = el > -45 ? `Neigung ${el > 0 ? '+' : ''}${el}° (für Höhenschätzung)` : ''; }
   }
   renderSelf();
   updateTarget();
@@ -622,6 +645,10 @@ async function fbJoin(req) {
   on(FB.onChildAdded, rref('tasks'), s => { const t = normTask(s); if (now() - t.ts < TASK_TTL) onMsg({ t: 'task', uid: s.key, task: t, fresh: fresh(t.ts) }); });
   on(FB.onChildChanged, rref('tasks'), s => onMsg({ t: 'task', uid: s.key, task: normTask(s), fresh: true }));
   on(FB.onChildRemoved, rref('tasks'), s => onMsg({ t: 'task:del', uid: s.key }));
+  on(FB.onChildAdded, rref('places'), s => onMsg({ t: 'place', place: { id: s.key, ...s.val() } }));
+  on(FB.onChildRemoved, rref('places'), s => onMsg({ t: 'place:del', id: s.key }));
+  on(FB.onChildAdded, rref('drawings'), s => { const d = parseJSON(s.val(), null); if (d && d.pts) onMsg({ t: 'drawing', drawing: { ...d, id: s.key } }); });
+  on(FB.onChildRemoved, rref('drawings'), s => onMsg({ t: 'drawing:del', id: s.key }));
   on(FB.onChildAdded, rref('bearings'), s => { const b = { id: s.key, ...s.val() }; if (now() - b.ts < BEARING_TTL) onMsg({ t: 'bearing:add', bearing: b, fresh: fresh(b.ts) }); });
   on(FB.onChildRemoved, rref('bearings'), s => onMsg({ t: 'bearing:del', id: s.key }));
   on(FB.onChildAdded, FB.query(rref('chat'), FB.limitToLast(200)), s => { const m = { id: s.key, ...s.val() }; onMsg({ t: 'chat', msg: m, fresh: fresh(m.ts) }); });
@@ -674,6 +701,10 @@ function send(m) {
     }
     case 'task:route': FB.update(rref('tasks/' + uid), { route: m.route, dist: m.dist, dur: m.dur, from: m.from }).catch(() => {}); break;
     case 'task:del': FB.remove(rref('tasks/' + m.uid)).catch(fail); break;
+    case 'place:add': FB.push(rref('places'), { lat: m.lat, lng: m.lng, name: m.name, by: uid, byName: name, ts }).catch(fail); break;
+    case 'place:del': FB.remove(rref('places/' + m.id)).catch(fail); break;
+    case 'drawing:add': FB.push(rref('drawings'), JSON.stringify({ ...m.drawing, by: uid, byName: name, ts: Date.now() + S.skew })).catch(fail); break;
+    case 'drawing:del': FB.remove(rref('drawings/' + m.id)).catch(fail); break;
     case 'sys': sysChat(m.text); break;
     case 'ping:del': FB.remove(rref('pings/' + m.id)).catch(fail); break;
     case 'bearing:add':
@@ -723,6 +754,10 @@ function onMsg(m) {
     case 'ping:del': delPing(m.id); break;
     case 'task': onTask(m.uid, m.task, m.fresh); break;
     case 'task:del': delTask(m.uid); break;
+    case 'place': addPlace(m.place); break;
+    case 'place:del': delPlace(m.id); break;
+    case 'drawing': addDrawing(m.drawing); break;
+    case 'drawing:del': delDrawing(m.id); break;
     case 'bearing:add': if (!S.bearings.has(m.bearing.id)) addBearing(m.bearing, m.fresh !== false); break;
     case 'bearing:del': delBearing(m.id); break;
     case 'pings:cleared':
@@ -745,7 +780,7 @@ function onJoined(m) {
   history.replaceState(null, '', `?room=${m.room.code}`);
 
   for (const l of Object.values(lyr)) if (l !== lyr.users) l.clearLayers();
-  markers.pings.clear(); markers.bearings.clear(); markers.tracks.clear(); markers.tasks.clear();
+  markers.pings.clear(); markers.bearings.clear(); markers.tracks.clear(); markers.tasks.clear(); markers.places.clear(); markers.drawings.clear();
   S.pings.clear(); S.bearings.clear(); S.tasks.clear(); updateTaskBar();
   for (const mk of markers.users.values()) lyr.users.removeLayer(mk.marker);
   markers.users.clear(); S.users.clear();
@@ -914,6 +949,7 @@ map.on('click', e => {
     send({ t: 'ping:move', id: S.moveId, lat: e.latlng.lat, lng: e.latlng.lng });
     S.pickMode = null; S.moveId = null; setBanner(null);
   }
+  else if (S.pickMode === 'draw') { draft.pts.push([+e.latlng.lat.toFixed(6), +e.latlng.lng.toFixed(6)]); renderDraft(); }
   else if (S.pickMode === 'ring') { S.pickMode = null; setBanner(null); addRing({ lat: e.latlng.lat, lng: e.latlng.lng }); }
 });
 // Langes Drücken -> Ping an dieser Stelle (eigene Erkennung, funktioniert auch auf iOS)
@@ -945,7 +981,7 @@ function setBanner(text, cls) {
   b.className = cls || '';
   $('#bannerText').innerHTML = text;
 }
-$('#bannerClose').onclick = () => { S.pickMode = null; setTarget(null); setBanner(null); };
+$('#bannerClose').onclick = () => { if (S.pickMode === 'draw') endDraw(); S.pickMode = null; setTarget(null); setBanner(null); };
 function setTarget(id) {
   S.target = id;
   lyr.target.clearLayers();
@@ -973,8 +1009,16 @@ document.addEventListener('click', e => {
   if (act === 'del-ping') { send({ t: 'ping:del', id }); map.closePopup(); }
   if (act === 'del-bearing') { send({ t: 'bearing:del', id }); map.closePopup(); }
   if (act === 'target') setTarget(id);
-  if (act === 'fix-ping') { S.pingKind = 'drone'; $('#pingNote').value = 'aus Kreuzpeilung'; send({ t: 'ping:add', lat: +b.dataset.lat, lng: +b.dataset.lng, kind: 'drone', note: 'aus Kreuzpeilung' }); map.closePopup(); }
+  if (act === 'fix-ping') { const note = 'aus Kreuzpeilung' + (b.dataset.alt ? `, Höhe ca. ${b.dataset.alt} m` : ''); send({ t: 'ping:add', lat: +b.dataset.lat, lng: +b.dataset.lng, kind: 'drone', note }); map.closePopup(); }
   if (act === 'del-ring') send({ t: 'ring:del', id });
+  if (act === 'del-place') { map.closePopup(); send({ t: 'place:del', id }); }
+  if (act === 'del-drawing') { map.closePopup(); send({ t: 'drawing:del', id }); }
+  if (act === 'draw-undo') { draft.pts.pop(); renderDraft(); }
+  if (act === 'draw-done') {
+    const need = draft.type === 'area' ? 3 : 2;
+    if (draft.pts.length >= need) { send({ t: 'drawing:add', drawing: { type: draft.type, pts: draft.pts, color: draft.color, name: draft.name } }); toast('✏️ Zeichnung gespeichert'); }
+    endDraw();
+  }
   if (act === 'move-ping') { map.closePopup(); S.pickMode = 'move'; S.moveId = id; setBanner('↗ Tippe auf die neue Position des Pings'); }
   if (act === 'assign') { map.closePopup(); openAssign({ lat: +b.dataset.lat, lng: +b.dataset.lng, label: b.dataset.label }); }
   if (act === 'assign-to') assignTo(id);
@@ -982,6 +1026,73 @@ document.addEventListener('click', e => {
   if (act === 'navi') { const t = S.tasks.get(S.me.id); if (t) window.open(naviUrl(t), '_blank'); }
   if (act === 'goto-user') { const u = S.users.get(id); if (u && u.lat != null) { closeSheets(); S.follow = false; $('#mFollow').checked = false; map.setView([u.lat, u.lng], 16); } }
 });
+
+/* ---------- Orte (dauerhaft, unauffällig) ---------- */
+function addPlace(p) {
+  if (markers.places.has(p.id)) return;
+  const m = L.marker([p.lat, p.lng], { zIndexOffset: -100, icon: L.divIcon({ className: '', iconSize: [14, 14], iconAnchor: [7, 7], popupAnchor: [0, -6],
+    html: `<div class="place"><i></i><span>${esc(p.name)}</span></div>` }) }).addTo(lyr.places);
+  m.bindPopup(() => `<b>📌 ${esc(p.name)}</b>${S.pos ? `<br>📏 ${fmtDist(dist(S.pos, p))} · Richtung ${fmtH(brg(S.pos, p))}` : ''}
+    <br><span class="muted">angelegt von ${esc(p.byName || '?')}</span>
+    <div class="pp-actions"><button data-act="assign" data-lat="${p.lat}" data-lng="${p.lng}" data-label="📌 ${esc(p.name)}">👤 Hinschicken</button>
+    <button data-act="del-place" data-id="${p.id}">🗑 Löschen</button></div>`);
+  markers.places.set(p.id, m);
+}
+function delPlace(id) { const m = markers.places.get(id); if (m) lyr.places.removeLayer(m); markers.places.delete(id); }
+$('#pingPlace').onclick = () => {
+  const at = S.pingAt || S.pos;
+  if (!at) return toast('Noch keine GPS-Position.');
+  const name = $('#pingNote').value.trim() || prompt('Name des Ortes:', '');
+  if (!name) return;
+  send({ t: 'place:add', lat: at.lat, lng: at.lng, name: name.slice(0, 60) });
+  closeSheets(); toast(`📌 Ort „${name}“ gespeichert`);
+  if (!map.hasLayer(lyr.places)) lyr.places.addTo(map);
+};
+
+/* ---------- Zeichnen: Linien und Flächen ---------- */
+function polyLen(pts) { let d = 0; for (let i = 1; i < pts.length; i++) d += dist({ lat: pts[i - 1][0], lng: pts[i - 1][1] }, { lat: pts[i][0], lng: pts[i][1] }); return d; }
+function polyArea(pts) { // Fläche in m² (lokale Projektion)
+  const lat0 = pts[0][0], kx = 111320 * Math.cos(rad(lat0)), ky = 110540; let s = 0;
+  for (let i = 0; i < pts.length; i++) { const [y1, x1] = pts[i], [y2, x2] = pts[(i + 1) % pts.length]; s += (x1 * kx) * (y2 * ky) - (x2 * kx) * (y1 * ky); }
+  return Math.abs(s / 2);
+}
+const fmtArea = m2 => m2 < 1e6 ? `${Math.round(m2 / 100) * 100} m²` : `${(m2 / 1e6).toFixed(2).replace('.', ',')} km²`;
+function addDrawing(d) {
+  if (markers.drawings.has(d.id)) return;
+  const g = L.featureGroup();
+  const shape = d.type === 'area'
+    ? L.polygon(d.pts, { color: d.color, weight: 3, fillOpacity: 0.15 })
+    : L.polyline(d.pts, { color: d.color, weight: 4, opacity: 0.9 });
+  shape.addTo(g);
+  if (d.name) {
+    const c = d.type === 'area' ? shape.getBounds().getCenter() : L.latLng(d.pts[Math.floor(d.pts.length / 2)]);
+    L.marker(c, { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<span class="dl" style="color:${d.color}">${esc(d.name)}</span>` }) }).addTo(g);
+  }
+  g.bindPopup(() => `<b>✏️ ${esc(d.name || (d.type === 'area' ? 'Fläche' : 'Linie'))}</b>
+    <br>${d.type === 'area' ? 'Fläche: ' + fmtArea(polyArea(d.pts)) : 'Länge: ' + fmtDist(polyLen(d.pts))}
+    <br><span class="muted">gezeichnet von ${esc(d.byName || '?')}</span>
+    <div class="pp-actions"><button data-act="del-drawing" data-id="${d.id}">🗑 Löschen</button></div>`);
+  g.addTo(lyr.drawings);
+  markers.drawings.set(d.id, g);
+}
+function delDrawing(id) { const g = markers.drawings.get(id); if (g) lyr.drawings.removeLayer(g); markers.drawings.delete(id); }
+const draft = { type: 'line', pts: [], color: '#22d3ee', name: '' };
+function renderDraft() {
+  lyr.draft.clearLayers();
+  const pts = draft.pts;
+  if (pts.length > 1) (draft.type === 'area' && pts.length > 2 ? L.polygon(pts, { color: draft.color, weight: 3, dashArray: '6 6', fillOpacity: 0.1 }) : L.polyline(pts, { color: draft.color, weight: 3, dashArray: '6 6' })).addTo(lyr.draft);
+  pts.forEach(p => L.circleMarker(p, { radius: 5, color: '#fff', weight: 2, fillColor: draft.color, fillOpacity: 1, interactive: false }).addTo(lyr.draft));
+  const need = draft.type === 'area' ? 3 : 2;
+  setBanner(`✏️ ${draft.type === 'area' ? 'Fläche' : 'Linie'}: Punkte auf die Karte tippen (${pts.length})
+    <button class="bb" data-act="draw-undo">↶</button><button class="bb" data-act="draw-done" ${pts.length < need ? 'disabled' : ''}>✓ Fertig</button>`);
+}
+$('#fabDraw').onclick = () => openSheet('sheetDraw');
+$('#dStart').onclick = () => {
+  draft.type = $('#dType').value; draft.color = $('#dColor').value; draft.name = $('#dName').value.trim().slice(0, 40); draft.pts = [];
+  closeSheets(); S.pickMode = 'draw'; S.follow = false; $('#mFollow').checked = false; renderDraft();
+  if (!map.hasLayer(lyr.drawings)) lyr.drawings.addTo(map);
+};
+function endDraw() { S.pickMode = null; draft.pts = []; lyr.draft.clearLayers(); setBanner(null); }
 
 /* ---------- Auftrag vergeben ---------- */
 function openAssign(at) {

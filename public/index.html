@@ -53,6 +53,7 @@
 <!-- Aktionsknöpfe -->
 <nav id="fabs">
   <button class="fab" id="fabCenter" title="Auf mich zentrieren">◎</button>
+  <button class="fab" id="fabDraw" title="Zeichnen">✏️</button>
   <button class="fab" id="fabRings" title="Kilometerringe">⭕</button>
   <button class="fab" id="fabChat" title="Chat">💬<span id="chatBadge" class="badge hidden">0</span></button>
   <button class="fab big warn" id="fabAim" title="Peilung (Blickrichtung senden)">🧭</button>
@@ -106,6 +107,7 @@
   <div class="aim-top">
     <div id="aimHeading">---°</div>
     <div id="aimSub" class="muted">Handy wie zum Fotografieren auf die Drohne richten</div>
+    <div id="aimElev" class="muted small"></div>
   </div>
   <div class="aim-bottom">
     <input id="aimNote" maxlength="200" placeholder="Notiz (optional), z. B. „tief, Richtung Rollfeld“">
@@ -127,6 +129,7 @@
     <button id="pingMyPos" class="primary">An meiner Position</button>
     <button id="pingPick" class="secondary">Auf der Karte wählen</button>
     <button id="pingAssign" class="secondary hidden">👤 Person hierher schicken</button>
+    <button id="pingPlace" class="secondary">📌 Als Ort speichern (bleibt dauerhaft)</button>
   </div>
   <p class="muted tiny">Tipp: Lange auf die Karte drücken setzt einen Ping direkt an dieser Stelle.</p>
 </section>
@@ -177,6 +180,15 @@
   </label>
   <div id="assignList"></div>
   <p class="muted tiny">Die Person bekommt einen Alarm, sieht die Straßenroute auf der Karte und kann die Navigation starten.</p>
+</section>
+
+<section id="sheetDraw" class="sheet">
+  <header><h2>Zeichnen</h2><button class="close">✕</button></header>
+  <label>Art<select id="dType"><option value="line">〰 Linie (z. B. Weg, Absperrung)</option><option value="area">⬛ Fläche (z. B. Sektor, Sperrbereich)</option></select></label>
+  <label>Bezeichnung (optional)<input id="dName" maxlength="40" placeholder="z. B. Sektor Nord"></label>
+  <label>Farbe<input id="dColor" type="color" value="#22d3ee"></label>
+  <button id="dStart" class="primary">Zeichnen starten</button>
+  <p class="muted tiny">Danach Punkte nacheinander auf die Karte tippen und „Fertig“ drücken. Zeichnungen sehen alle im Raum.</p>
 </section>
 
 <section id="sheetUsers" class="sheet tall">

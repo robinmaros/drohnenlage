@@ -56,6 +56,19 @@
             ".validate": "newData.hasChildren(['lat', 'lng', 'by', 'ts']) && newData.child('lat').isNumber() && newData.child('lng').isNumber() && (!newData.child('route').exists() || (newData.child('route').isString() && newData.child('route').val().length <= 20000)) && (!newData.child('label').exists() || (newData.child('label').isString() && newData.child('label').val().length <= 100))"
           }
         },
+        // Orte (dauerhaft) und Zeichnungen: jeder im Raum darf anlegen und löschen
+        "places": {
+          "$id": {
+            ".write": "(auth != null && root.child('members').child(auth.uid).exists() && root.child('members').child(auth.uid).val() === root.child('appSecret').val()) && root.child('rooms').child($key).child('meta').exists()",
+            ".validate": "newData.hasChildren(['lat', 'lng', 'name']) && newData.child('lat').isNumber() && newData.child('lng').isNumber() && newData.child('name').isString() && newData.child('name').val().length <= 60"
+          }
+        },
+        "drawings": {
+          "$id": {
+            ".write": "(auth != null && root.child('members').child(auth.uid).exists() && root.child('members').child(auth.uid).val() === root.child('appSecret').val()) && root.child('rooms').child($key).child('meta').exists()",
+            ".validate": "newData.isString() && newData.val().length <= 30000"
+          }
+        },
         "chat": {
           "$id": {
             ".write": "(auth != null && root.child('members').child(auth.uid).exists() && root.child('members').child(auth.uid).val() === root.child('appSecret').val()) && root.child('rooms').child($key).child('meta').exists() && !data.exists() && newData.child('by').val() === auth.uid",

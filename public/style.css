@@ -168,3 +168,11 @@ details summary { cursor: pointer; font-weight: 600; margin: 12px 0 4px; }
 /* Personen-Marker: nur Punkt und Name antippbar, der Blickkegel lässt Tipps zu Pings darunter durch */
 .um-icon { pointer-events: none !important; }
 .um-icon .dot, .um-icon .lbl { pointer-events: auto; cursor: pointer; }
+
+/* Orte, Zeichnungen */
+.place { position: relative; } .place i { display: block; width: 12px; height: 12px; border-radius: 50%; background: #94a3b8; border: 2px solid #fff; box-shadow: 0 0 3px #000; }
+.place span { position: absolute; left: 16px; top: -3px; white-space: nowrap; font-size: 11px; color: #e2e8f0; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+.dl { display: inline-block; transform: translate(-50%, -50%); font-size: 12px; font-weight: 700; white-space: nowrap; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 2px #000; }
+.bb { margin-left: 6px; padding: 4px 9px; border-radius: 8px; background: rgba(0,0,0,.2); font-weight: 700; color: inherit; }
+.bb:disabled { opacity: .4; }
+#aimElev { margin-top: 4px; }
