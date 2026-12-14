@@ -1,5 +1,5 @@
 // Service Worker: hält die App-Dateien offline bereit (Netz zuerst, Cache als Rückfall).
-const CACHE = 'drohnenlage-v2';
+const CACHE = 'drohnenlage-v3';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png',
   'vendor/leaflet/leaflet.css', 'vendor/leaflet/leaflet.js', 'vendor/firebase.js', 'config.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
