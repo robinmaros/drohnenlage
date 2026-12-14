@@ -29,6 +29,11 @@
   <button id="menuBtn" class="icon-btn" title="Menü">☰</button>
 </header>
 
+<div id="taskBar" class="hidden">
+  <div id="taskText"></div>
+  <div class="row"><button id="taskNavi">🧭 Navi</button><button id="taskShow">🗺 Route</button><button id="taskDone">✓ Erledigt</button></div>
+</div>
+
 <div id="banner" class="hidden"><span id="bannerText"></span><button id="bannerClose">✕</button></div>
 
 <!-- Kompass -->
@@ -104,10 +109,12 @@
   <header><h2>Ping setzen</h2><button class="close">✕</button></header>
   <div class="kinds"></div>
   <input id="pingNote" maxlength="200" placeholder="Notiz (optional), z. B. Höhe, Farbe, Flugrichtung">
+  <label id="seenWrap">🕒 Sichtungszeit<input id="pingSeen" type="time"></label>
   <div class="col">
     <button id="pingHere" class="primary hidden">Hier setzen</button>
     <button id="pingMyPos" class="primary">An meiner Position</button>
     <button id="pingPick" class="secondary">Auf der Karte wählen</button>
+    <button id="pingAssign" class="secondary hidden">👤 Person hierher schicken</button>
   </div>
   <p class="muted tiny">Tipp: Lange auf die Karte drücken setzt einen Ping direkt an dieser Stelle.</p>
 </section>
@@ -149,6 +156,16 @@
     <p id="rHint" class="muted tiny"></p>
     <button id="rAdd" class="primary">Ringe hinzufügen</button>
   </details>
+</section>
+
+<section id="sheetAssign" class="sheet tall">
+  <header><h2>Person hinschicken</h2><button class="close">✕</button></header>
+  <p class="small">Ziel: <b id="assignWhat"></b></p>
+  <label>Unterwegs mit
+    <select id="aMode"><option value="car">🚗 Auto</option><option value="foot">🚶 Zu Fuß</option><option value="bike">🚲 Fahrrad</option></select>
+  </label>
+  <div id="assignList"></div>
+  <p class="muted tiny">Die Person bekommt einen Alarm, sieht die Straßenroute auf der Karte und kann die Navigation starten.</p>
 </section>
 
 <section id="sheetUsers" class="sheet tall">

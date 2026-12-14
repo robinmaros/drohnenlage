@@ -22,15 +22,23 @@
         "pings": {
           ".write": "auth != null && !newData.exists() && root.child('admins').child($key).child(auth.uid).exists()",
           "$id": {
-            ".write": "auth != null && root.child('rooms').child($key).child('meta').exists() && ((!data.exists() && newData.child('by').val() === auth.uid) || (data.exists() && !newData.exists() && (data.child('by').val() === auth.uid || root.child('admins').child($key).child(auth.uid).exists())))",
-            ".validate": "newData.hasChildren(['lat', 'lng', 'kind', 'by', 'name', 'ts']) && newData.child('lat').isNumber() && newData.child('lng').isNumber() && newData.child('note').val().length <= 200"
+            // Anlegen: nur als man selbst. Löschen: Ersteller oder Besitzer. Verschieben: jeder im Raum (Ersteller bleibt gleich).
+            ".write": "auth != null && root.child('rooms').child($key).child('meta').exists() && ((!data.exists() && newData.child('by').val() === auth.uid) || (data.exists() && !newData.exists() && (data.child('by').val() === auth.uid || root.child('admins').child($key).child(auth.uid).exists())) || (data.exists() && newData.exists() && newData.child('by').val() === data.child('by').val() && newData.child('kind').val() === data.child('kind').val()))",
+            ".validate": "newData.hasChildren(['lat', 'lng', 'kind', 'by', 'name', 'ts']) && newData.child('lat').isNumber() && newData.child('lng').isNumber() && (!newData.child('note').exists() || newData.child('note').val().length <= 200) && (!newData.child('track').exists() || (newData.child('track').isString() && newData.child('track').val().length <= 6000))"
           }
         },
         "bearings": {
           ".write": "auth != null && !newData.exists() && root.child('admins').child($key).child(auth.uid).exists()",
           "$id": {
             ".write": "auth != null && root.child('rooms').child($key).child('meta').exists() && ((!data.exists() && newData.child('by').val() === auth.uid) || (data.exists() && !newData.exists() && (data.child('by').val() === auth.uid || root.child('admins').child($key).child(auth.uid).exists())))",
-            ".validate": "newData.hasChildren(['lat', 'lng', 'heading', 'by', 'name', 'ts']) && newData.child('heading').isNumber() && newData.child('note').val().length <= 200"
+            ".validate": "newData.hasChildren(['lat', 'lng', 'heading', 'by', 'name', 'ts']) && newData.child('heading').isNumber() && (!newData.child('note').exists() || newData.child('note').val().length <= 200)"
+          }
+        },
+        // Aufträge: je Person ein Ziel mit Straßenroute. Jeder im Raum darf vergeben und beenden.
+        "tasks": {
+          "$uid": {
+            ".write": "auth != null && root.child('rooms').child($key).child('meta').exists()",
+            ".validate": "newData.hasChildren(['lat', 'lng', 'by', 'ts']) && newData.child('lat').isNumber() && newData.child('lng').isNumber() && (!newData.child('route').exists() || (newData.child('route').isString() && newData.child('route').val().length <= 20000)) && (!newData.child('label').exists() || (newData.child('label').isString() && newData.child('label').val().length <= 100))"
           }
         },
         "chat": {

@@ -4,10 +4,13 @@
 const CGN = { lat: 50.8659, lng: 7.1427 }; // Flughafen Köln/Bonn
 const KINDS = {
   drone:   { label: 'Drohne',   emoji: '🛸', color: '#ef4444' },
+  pilot:   { label: 'Pilot',    emoji: '🎮', color: '#a855f7' },
   suspect: { label: 'Verdacht', emoji: '❓', color: '#f59e0b' },
   team:    { label: 'Posten',   emoji: '🚩', color: '#22c55e' },
   info:    { label: 'Info',     emoji: 'ℹ️', color: '#3b82f6' },
 };
+const ALERT_KINDS = ['drone', 'pilot']; // lösen Alarm aus und zeigen Uhrzeit auf der Karte
+const MODES = { car: { label: 'Auto', osrm: 'routed-car', g: 'driving', a: 'd' }, foot: { label: 'Zu Fuß', osrm: 'routed-foot', g: 'walking', a: 'w' }, bike: { label: 'Fahrrad', osrm: 'routed-bike', g: 'bicycling', a: 'd' } };
 const BEARING_LEN = 12000; // Länge der Peillinie in m
 const FIX_WINDOW = 5 * 60e3; // Peilungen der letzten 5 min werden gekreuzt
 
@@ -36,6 +39,8 @@ const fmtDist = m => m < 1000 ? `${Math.round(m)} m` : `${(m / 1000).toFixed(m <
 const CARD = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'];
 const card = h => CARD[Math.round(norm(h) / 45) % 8];
 const fmtH = h => `${String(Math.round(norm(h)) % 360).padStart(3, '0')}° ${card(h)}`;
+const fmtDur = s => s < 3600 ? `${Math.max(1, Math.round(s / 60))} min` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
+const parseJSON = (v, d) => { try { return v ? JSON.parse(v) : d; } catch { return d; } };
 const fmtTime = ts => new Date(ts).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
 const now = () => Date.now() + S.skew;
 function ago(ts) {
@@ -56,7 +61,7 @@ const clientId = store.get('clientId') || (() => {
 const S = {
   joined: false, me: { id: null, isOwner: false, name: '' }, room: null, skew: 0,
   pos: null, compassH: null, compassTs: 0, tilt: 0,
-  users: new Map(), pings: new Map(), bearings: new Map(), rings: [], localRings: [],
+  users: new Map(), pings: new Map(), bearings: new Map(), tasks: new Map(), rings: [], localRings: [],
   follow: true, pickMode: null, pingKind: 'drone', pingAt: null, target: null,
   unread: 0, sound: store.get('sound', true),
 };
@@ -94,10 +99,10 @@ L.control.layers(base, null, { position: 'topright' }).addTo(map);
 L.control.scale({ imperial: false, position: 'bottomleft' }).addTo(map);
 
 const lyr = {
-  rings: L.layerGroup().addTo(map), bearings: L.layerGroup().addTo(map), fixes: L.layerGroup().addTo(map),
+  rings: L.layerGroup().addTo(map), tasks: L.layerGroup().addTo(map), tracks: L.layerGroup().addTo(map), bearings: L.layerGroup().addTo(map), fixes: L.layerGroup().addTo(map),
   pings: L.layerGroup().addTo(map), users: L.layerGroup().addTo(map), target: L.layerGroup().addTo(map),
 };
-const markers = { users: new Map(), pings: new Map(), bearings: new Map() };
+const markers = { users: new Map(), pings: new Map(), bearings: new Map(), tracks: new Map(), tasks: new Map() };
 let selfMarker = null, selfAcc = null;
 
 map.on('dragstart', () => { if (S.follow) { S.follow = false; $('#mFollow').checked = false; } });
@@ -154,36 +159,190 @@ function renderSelf() {
 }
 
 /* ---------- Pings ---------- */
+const seenOf = p => p.seen || p.ts;
 function pingIcon(p) {
   const k = KINDS[p.kind] || KINDS.info;
+  const time = ALERT_KINDS.includes(p.kind) ? `<div class="pt">${fmtTime(seenOf(p))}</div>` : '';
   return L.divIcon({ className: '', iconSize: [38, 38], iconAnchor: [19, 44], popupAnchor: [0, -40],
-    html: `<div class="pm ${p.kind}" style="background:${k.color}"><span>${k.emoji}</span></div>` });
+    html: `<div class="pw"><div class="pm ${p.kind}" style="background:${k.color}"><span>${k.emoji}</span></div>${time}</div>` });
+}
+function trackLen(p) {
+  const pts = [...p.track, p]; let d = 0;
+  for (let i = 1; i < pts.length; i++) d += dist(pts[i - 1], pts[i]);
+  return d;
 }
 function pingPopup(p) {
+  if (!p) return '';
   const k = KINDS[p.kind] || KINDS.info;
   const rel = S.pos ? `<br>📏 ${fmtDist(dist(S.pos, p))} · Richtung ${fmtH(brg(S.pos, p))}` : '';
   const canDel = p.by === S.me.id || S.me.isOwner;
+  const moved = p.track.length ? `<br>↗ ${p.track.length}× bewegt · Strecke ${fmtDist(trackLen(p))} · erste Sichtung ${fmtTime(p.track[0].t)}` : '';
   return `<b>${k.emoji} ${k.label}</b>${p.note ? `<br>${esc(p.note)}` : ''}
-    <br><span class="muted">${esc(p.name)} · ${fmtTime(p.ts)} (${ago(p.ts)})</span>${rel}
+    <br>🕒 ${ALERT_KINDS.includes(p.kind) ? 'Gesichtet' : 'Gesetzt'} ${fmtTime(seenOf(p))} (${ago(seenOf(p))})${moved}
+    <br><span class="muted">gemeldet von ${esc(p.name)}</span>${rel}
     <div class="pp-actions"><button data-act="target" data-id="${p.id}">🎯 Ziel</button>
+    <button data-act="move-ping" data-id="${p.id}">↗ Verschieben</button></div>
+    <div class="pp-actions"><button data-act="assign" data-lat="${p.lat}" data-lng="${p.lng}" data-label="${esc(k.emoji + ' ' + k.label + (p.note ? ': ' + p.note : ''))}">👤 Person hinschicken</button>
     ${canDel ? `<button data-act="del-ping" data-id="${p.id}">🗑 Löschen</button>` : ''}</div>`;
+}
+// Gestrichelte Pfeillinie: bisheriger Weg eines verschobenen Pings mit Uhrzeiten
+function renderTrack(p) {
+  const old = markers.tracks.get(p.id);
+  if (old) { lyr.tracks.removeLayer(old); markers.tracks.delete(p.id); }
+  if (!p.track.length) return;
+  const color = (KINDS[p.kind] || KINDS.info).color;
+  const pts = [...p.track, { lat: p.lat, lng: p.lng }];
+  const g = L.featureGroup();
+  L.polyline(pts.map(x => [x.lat, x.lng]), { color: '#fff', weight: 6, opacity: 0.5, interactive: false }).addTo(g);
+  L.polyline(pts.map(x => [x.lat, x.lng]), { color, weight: 3, dashArray: '8 7', interactive: false }).addTo(g);
+  for (let i = 1; i < pts.length; i++) {
+    const a = pts[i - 1], b = pts[i];
+    const mid = { lat: a.lat + (b.lat - a.lat) * 0.55, lng: a.lng + (b.lng - a.lng) * 0.55 };
+    L.marker([mid.lat, mid.lng], { interactive: false, icon: L.divIcon({ className: '', iconSize: [18, 18], iconAnchor: [9, 9],
+      html: `<div class="ta" style="color:${color};transform:rotate(${brg(a, b)}deg)">▲</div>` }) }).addTo(g);
+  }
+  p.track.forEach(x => {
+    L.circleMarker([x.lat, x.lng], { radius: 5, color: '#fff', weight: 2, fillColor: color, fillOpacity: 1, interactive: false }).addTo(g);
+    if (x.t) L.marker([x.lat, x.lng], { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<span class="tt">${fmtTime(x.t)}</span>` }) }).addTo(g);
+  });
+  g.addTo(lyr.tracks);
+  markers.tracks.set(p.id, g);
 }
 function addPing(p, fresh) {
   S.pings.set(p.id, p);
-  const m = L.marker([p.lat, p.lng], { icon: pingIcon(p), zIndexOffset: p.kind === 'drone' ? 800 : 300 }).addTo(lyr.pings);
+  const m = L.marker([p.lat, p.lng], { icon: pingIcon(p), zIndexOffset: ALERT_KINDS.includes(p.kind) ? 800 : 300 }).addTo(lyr.pings);
   m.bindPopup(() => pingPopup(S.pings.get(p.id)));
   markers.pings.set(p.id, m);
-  if (fresh && p.kind === 'drone') {
-    if (p.by !== S.me.id) { toast(`🛸 Drohnensichtung von ${p.name}${S.pos ? ' – ' + fmtDist(dist(S.pos, p)) : ''}`, true); alarm(); }
+  renderTrack(p);
+  if (fresh && ALERT_KINDS.includes(p.kind)) {
+    const k = KINDS[p.kind];
+    if (p.by !== S.me.id) { toast(`${k.emoji} ${k.label} gesichtet von ${p.name}${S.pos ? ' – ' + fmtDist(dist(S.pos, p)) : ''}`, true); alarm(); }
     renderRings();
+  }
+}
+function updPing(p, fresh) {
+  const prev = S.pings.get(p.id);
+  if (!prev) return addPing(p, false);
+  S.pings.set(p.id, p);
+  const m = markers.pings.get(p.id);
+  m.setLatLng([p.lat, p.lng]).setIcon(pingIcon(p));
+  if (m.isPopupOpen()) m.setPopupContent(pingPopup(p));
+  renderTrack(p);
+  renderRings(); updateTarget();
+  const d = dist(prev, p);
+  if (fresh && d > 1 && p.movedBy !== S.me.id) {
+    const k = KINDS[p.kind] || KINDS.info;
+    toast(`↗ ${k.emoji} ${k.label} bewegt: ${fmtDist(d)} nach ${card(brg(prev, p))}`);
+    try { navigator.vibrate && navigator.vibrate(120); } catch {}
   }
 }
 function delPing(id) {
   const m = markers.pings.get(id);
   if (m) lyr.pings.removeLayer(m);
+  const t = markers.tracks.get(id);
+  if (t) { lyr.tracks.removeLayer(t); markers.tracks.delete(id); }
   markers.pings.delete(id); S.pings.delete(id);
   if (S.target === id) setTarget(null);
   renderRings();
+}
+
+/* ---------- Aufträge: Person zu einem Ort schicken (mit Straßenroute) ---------- */
+// Kostenloser OSRM-Routendienst der FOSSGIS (OpenStreetMap), Ersatz: OSRM-Demo-Server (nur Auto)
+async function fetchRoute(from, to, mode) {
+  const m = MODES[mode] || MODES.car;
+  const c = `${from.lng.toFixed(6)},${from.lat.toFixed(6)};${to.lng.toFixed(6)},${to.lat.toFixed(6)}`;
+  const urls = [`https://routing.openstreetmap.de/${m.osrm}/route/v1/driving/${c}?overview=full&geometries=geojson`];
+  if (m === MODES.car) urls.push(`https://router.project-osrm.org/route/v1/driving/${c}?overview=full&geometries=geojson`);
+  for (const u of urls) {
+    try {
+      const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 12000);
+      const j = await (await fetch(u, { signal: ctl.signal })).json();
+      clearTimeout(tm);
+      const r = j.code === 'Ok' && j.routes && j.routes[0];
+      if (!r) continue;
+      let pts = r.geometry.coordinates.map(([x, y]) => [+y.toFixed(5), +x.toFixed(5)]);
+      if (pts.length > 400) { const step = pts.length / 400; pts = Array.from({ length: 400 }, (_, i) => pts[Math.floor(i * step)]).concat([pts[pts.length - 1]]); }
+      return { route: JSON.stringify(pts), dist: Math.round(r.distance), dur: Math.round(r.duration) };
+    } catch {}
+  }
+  return null;
+}
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function naviUrl(t) {
+  const m = MODES[t.mode] || MODES.car;
+  return isIOS ? `https://maps.apple.com/?daddr=${t.lat},${t.lng}&dirflg=${m.a}`
+    : `https://www.google.com/maps/dir/?api=1&destination=${t.lat},${t.lng}&travelmode=${m.g}`;
+}
+const userName = uid => uid === S.me.id ? S.me.name : (S.users.get(uid)?.name || 'Unbekannt');
+function userPos(uid) {
+  if (uid === S.me.id) return S.pos;
+  const u = S.users.get(uid); return u && u.lat != null ? u : null;
+}
+function taskPopup(uid) {
+  const t = S.tasks.get(uid); if (!t) return '';
+  const mine = uid === S.me.id, m = MODES[t.mode] || MODES.car;
+  return `<b>🏁 Auftrag für ${esc(userName(uid))}</b>${t.label ? `<br>${esc(t.label)}` : ''}
+    <br>${t.dist != null ? `🛣 ${fmtDist(t.dist)} · ca. ${fmtDur(t.dur)} (${m.label})` : 'Route wird berechnet…'}
+    <br><span class="muted">vergeben von ${esc(t.name)} · ${fmtTime(t.ts)}</span>
+    <div class="pp-actions">${mine ? `<button data-act="navi">🧭 Navigation</button>` : ''}<button data-act="task-done" data-id="${uid}">✓ Beenden</button></div>`;
+}
+function renderTask(uid) {
+  const old = markers.tasks.get(uid);
+  if (old) { lyr.tasks.removeLayer(old); markers.tasks.delete(uid); }
+  const t = S.tasks.get(uid);
+  if (uid === S.me.id) updateTaskBar();
+  if (!t) return;
+  const color = uid === S.me.id ? '#2563eb' : colorFor(uid);
+  const g = L.featureGroup();
+  const pts = parseJSON(t.route, null);
+  if (pts && pts.length > 1) {
+    L.polyline(pts, { color: '#fff', weight: 9, opacity: 0.75 }).addTo(g);
+    L.polyline(pts, { color, weight: 5, opacity: 0.95 }).addTo(g);
+  } else {
+    const from = userPos(uid);
+    if (from) L.polyline([[from.lat, from.lng], [t.lat, t.lng]], { color, weight: 3, dashArray: '4 8' }).addTo(g);
+  }
+  L.marker([t.lat, t.lng], { zIndexOffset: 700, icon: L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [6, 28], popupAnchor: [8, -26],
+    html: `<div class="flag">🏁<span style="border-color:${color}">${esc(userName(uid))}</span></div>` }) }).addTo(g);
+  g.bindPopup(() => taskPopup(uid));
+  g.addTo(lyr.tasks);
+  markers.tasks.set(uid, g);
+}
+function onTask(uid, t, fresh) {
+  const prev = S.tasks.get(uid);
+  S.tasks.set(uid, t);
+  renderTask(uid);
+  if (uid === S.me.id && fresh && (!prev || prev.ts !== t.ts) && t.by !== S.me.id) {
+    toast(`🏁 Neuer Auftrag von ${t.name}: ${t.label || 'Ort auf der Karte'}`, true); alarm();
+    arrived = false; lastRouteCalc = 0;
+  }
+  if (uid === S.me.id) maybeRoute();
+}
+function delTask(uid) { S.tasks.delete(uid); renderTask(uid); }
+
+// Aufgabenleiste oben für den, der geschickt wurde
+function updateTaskBar() {
+  const t = S.tasks.get(S.me.id), bar = $('#taskBar');
+  if (!t) { bar.classList.add('hidden'); document.documentElement.style.setProperty('--tb', '0px'); return; }
+  const air = S.pos ? dist(S.pos, t) : null;
+  const info = t.dist != null ? `${fmtDist(t.dist)} · ca. ${fmtDur(t.dur)}` : air != null ? `${fmtDist(air)} Luftlinie` : 'warte auf GPS…';
+  $('#taskText').innerHTML = `🏁 <b>Auftrag:</b> ${esc(t.label || 'Ort auf der Karte')}<br><small>${info} · von ${esc(t.name)}</small>`;
+  bar.classList.remove('hidden');
+  document.documentElement.style.setProperty('--tb', bar.offsetHeight + 8 + 'px');
+}
+let routeBusy = false, lastRouteCalc = 0, arrived = false;
+async function maybeRoute() {
+  const t = S.tasks.get(S.me.id);
+  if (!t || !S.pos || routeBusy) return;
+  if (!arrived && dist(S.pos, t) < 40) { arrived = true; toast('🏁 Ziel erreicht!', true); send({ t: 'sys', text: `🏁 ${S.me.name} ist am Ziel angekommen` }); }
+  const moved = t.from ? dist(S.pos, t.from) : Infinity;
+  if (t.route && moved < 150) return;                 // Route noch aktuell
+  if (Date.now() - lastRouteCalc < 20000) return;     // Routendienst schonen
+  routeBusy = true; lastRouteCalc = Date.now();
+  const from = { lat: S.pos.lat, lng: S.pos.lng };
+  const r = await fetchRoute(from, t, t.mode);
+  routeBusy = false;
+  if (r && S.tasks.get(S.me.id) && S.tasks.get(S.me.id).ts === t.ts) send({ t: 'task:route', ...r, from });
 }
 
 /* ---------- Peilungen + Kreuzpeilung ---------- */
@@ -232,7 +391,8 @@ function renderFixes() {
     L.marker([ll.lat, ll.lng], { icon: L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 15], html: '<div class="fix">✖</div>' }), zIndexOffset: 900 })
       .bindPopup(`<b>✖ Kreuzpeilung</b><br>Geschätzte Position aus Peilungen von ${esc(a.name)} und ${esc(b.name)}
         ${S.pos ? `<br>📏 ${fmtDist(dist(S.pos, ll))} · Richtung ${fmtH(brg(S.pos, ll))}` : ''}
-        <div class="pp-actions"><button data-act="fix-ping" data-lat="${ll.lat}" data-lng="${ll.lng}">🛸 Als Drohne melden</button></div>`)
+        <div class="pp-actions"><button data-act="fix-ping" data-lat="${ll.lat}" data-lng="${ll.lng}">🛸 Als Drohne melden</button>
+        <button data-act="assign" data-lat="${ll.lat}" data-lng="${ll.lng}" data-label="✖ Kreuzpeilung">👤 Hinschicken</button></div>`)
       .addTo(lyr.fixes);
   }
 }
@@ -275,7 +435,7 @@ function startGeo() {
     renderSelf();
     if (firstFix) { map.setView([S.pos.lat, S.pos.lng], Math.max(map.getZoom(), 14)); firstFix = false; }
     else if (S.follow) map.panTo([S.pos.lat, S.pos.lng], { animate: true });
-    updateTarget();
+    updateTarget(); updateTaskBar(); maybeRoute();
     schedulePos();
   }, e => {
     const msg = { 1: 'Standortzugriff verweigert. Bitte in den Einstellungen erlauben.', 2: 'Standort nicht verfügbar.', 3: 'GPS-Zeitüberschreitung.' }[e.code] || e.message;
@@ -376,6 +536,8 @@ setInterval(() => { if (Date.now() - lastSent > 8000) sendPos(); }, 4000);
 /* ================= Firebase-Anbindung ================= */
 const CFG = window.FIREBASE_CONFIG || {};
 const configured = !!(CFG.apiKey && CFG.databaseURL);
+const TASK_TTL = 12 * 3600e3;
+const normPing = s => { const v = s.val() || {}; return { id: s.key, ...v, track: parseJSON(v.track, []) }; };
 const PING_TTL = 4 * 3600e3, BEARING_TTL = 15 * 60e3, USER_GONE = 30 * 60e3;
 let fb = null, fbReady = null, joinReq = null;
 const R = { key: null, unsub: [], joinedAt: 0 };
@@ -465,8 +627,13 @@ async function fbJoin(req) {
   on(FB.onChildAdded, rref('users'), userEvt);
   on(FB.onChildChanged, rref('users'), userEvt);
   on(FB.onChildRemoved, rref('users'), s => onMsg({ t: 'user:left', id: s.key }));
-  on(FB.onChildAdded, rref('pings'), s => { const p = { id: s.key, ...s.val() }; if (now() - p.ts < PING_TTL) onMsg({ t: 'ping:add', ping: p, fresh: fresh(p.ts) }); });
+  on(FB.onChildAdded, rref('pings'), s => { const p = normPing(s); if (now() - p.ts < PING_TTL) onMsg({ t: 'ping:add', ping: p, fresh: fresh(p.ts) }); });
+  on(FB.onChildChanged, rref('pings'), s => onMsg({ t: 'ping:upd', ping: normPing(s), fresh: true }));
   on(FB.onChildRemoved, rref('pings'), s => onMsg({ t: 'ping:del', id: s.key }));
+  const normTask = s => ({ ...s.val() });
+  on(FB.onChildAdded, rref('tasks'), s => { const t = normTask(s); if (now() - t.ts < TASK_TTL) onMsg({ t: 'task', uid: s.key, task: t, fresh: fresh(t.ts) }); });
+  on(FB.onChildChanged, rref('tasks'), s => onMsg({ t: 'task', uid: s.key, task: normTask(s), fresh: true }));
+  on(FB.onChildRemoved, rref('tasks'), s => onMsg({ t: 'task:del', uid: s.key }));
   on(FB.onChildAdded, rref('bearings'), s => { const b = { id: s.key, ...s.val() }; if (now() - b.ts < BEARING_TTL) onMsg({ t: 'bearing:add', bearing: b, fresh: fresh(b.ts) }); });
   on(FB.onChildRemoved, rref('bearings'), s => onMsg({ t: 'bearing:del', id: s.key }));
   on(FB.onChildAdded, FB.query(rref('chat'), FB.limitToLast(200)), s => { const m = { id: s.key, ...s.val() }; onMsg({ t: 'chat', msg: m, fresh: fresh(m.ts) }); });
@@ -487,15 +654,35 @@ setInterval(() => {
 function send(m) {
   if (!fb || !R.key) return false;
   const uid = fb.uid, name = S.me.name, ts = FB.serverTimestamp();
-  const fail = e => toast('⚠️ Nicht möglich: ' + (/permission/i.test(e.message) ? 'keine Berechtigung' : e.message));
+  const fail = e => toast('⚠️ Nicht möglich: ' + (/permission/i.test(e.message) ? 'keine Berechtigung (evtl. sind die Datenbank-Regeln in Firebase nicht aktuell)' : e.message));
   switch (m.t) {
     case 'pos':
       FB.update(rref('users/' + uid), { name, online: true, lat: m.lat, lng: m.lng, acc: m.acc ?? null, heading: m.heading ?? null, ts }).catch(() => {});
       break;
     case 'ping:add':
-      FB.push(rref('pings'), { lat: m.lat, lng: m.lng, kind: m.kind, note: m.note || '', by: uid, name, ts }).catch(fail);
-      if (m.kind === 'drone') sysChat(`🛸 ${name} meldet eine Drohnensichtung${m.note ? ': ' + m.note : ''}`);
+      FB.push(rref('pings'), { lat: m.lat, lng: m.lng, kind: m.kind, note: m.note || '', seen: m.seen || null, by: uid, name, ts }).catch(fail);
+      if (m.kind === 'drone') sysChat(`🛸 ${name} meldet eine Drohnensichtung${m.seen ? ' (' + fmtTime(m.seen) + ')' : ''}${m.note ? ': ' + m.note : ''}`);
+      if (m.kind === 'pilot') sysChat(`🎮 ${name} meldet den Drohnenpiloten${m.seen ? ' (' + fmtTime(m.seen) + ')' : ''}${m.note ? ': ' + m.note : ''}`);
       break;
+    case 'ping:move': {
+      const p = S.pings.get(m.id); if (!p) break;
+      const track = [...p.track, { lat: p.lat, lng: p.lng, t: seenOf(p) }].slice(-40);
+      const seenNow = Date.now() + S.skew;
+      FB.update(rref('pings/' + m.id), { lat: m.lat, lng: m.lng, seen: seenNow, ts, track: JSON.stringify(track), movedBy: uid }).catch(fail);
+      if (ALERT_KINDS.includes(p.kind)) {
+        const k = KINDS[p.kind];
+        sysChat(`↗ ${k.emoji} ${k.label} bewegt (${name}): ${fmtDist(dist(p, m))} nach ${card(brg(p, m))}, ${fmtTime(seenNow)}`);
+      }
+      break;
+    }
+    case 'task:set': {
+      FB.set(rref('tasks/' + m.uid), { ...m.task, by: uid, name, ts }).catch(fail);
+      sysChat(`🏁 ${name} schickt ${userName(m.uid)} zu: ${m.task.label || 'Ort auf der Karte'}`);
+      break;
+    }
+    case 'task:route': FB.update(rref('tasks/' + uid), { route: m.route, dist: m.dist, dur: m.dur, from: m.from }).catch(() => {}); break;
+    case 'task:del': FB.remove(rref('tasks/' + m.uid)).catch(fail); break;
+    case 'sys': sysChat(m.text); break;
     case 'ping:del': FB.remove(rref('pings/' + m.id)).catch(fail); break;
     case 'bearing:add':
       FB.push(rref('bearings'), { lat: m.lat, lng: m.lng, heading: m.heading, elev: m.elev ?? null, note: m.note || '', by: uid, name, ts }).catch(fail);
@@ -531,14 +718,19 @@ function onMsg(m) {
       break;
     }
     case 'joined': onJoined(m); break;
-    case 'user': S.users.set(m.user.id, m.user); renderUser(m.user); renderCount(); refreshUsers(); break;
+    case 'user': S.users.set(m.user.id, m.user); renderUser(m.user); renderCount(); refreshUsers();
+      if (S.tasks.has(m.user.id) && !S.tasks.get(m.user.id).route) renderTask(m.user.id);
+      break;
     case 'user:left': {
       S.users.delete(m.id);
       const mk = markers.users.get(m.id); if (mk) { lyr.users.removeLayer(mk.marker); markers.users.delete(m.id); }
       renderCount(); refreshUsers(); break;
     }
     case 'ping:add': if (!S.pings.has(m.ping.id)) addPing(m.ping, m.fresh !== false); break;
+    case 'ping:upd': updPing(m.ping, m.fresh); break;
     case 'ping:del': delPing(m.id); break;
+    case 'task': onTask(m.uid, m.task, m.fresh); break;
+    case 'task:del': delTask(m.uid); break;
     case 'bearing:add': if (!S.bearings.has(m.bearing.id)) addBearing(m.bearing, m.fresh !== false); break;
     case 'bearing:del': delBearing(m.id); break;
     case 'pings:cleared':
@@ -561,7 +753,8 @@ function onJoined(m) {
   history.replaceState(null, '', `?room=${m.room.code}`);
 
   for (const l of Object.values(lyr)) if (l !== lyr.users) l.clearLayers();
-  markers.pings.clear(); markers.bearings.clear(); S.pings.clear(); S.bearings.clear();
+  markers.pings.clear(); markers.bearings.clear(); markers.tracks.clear(); markers.tasks.clear();
+  S.pings.clear(); S.bearings.clear(); S.tasks.clear(); updateTaskBar();
   for (const mk of markers.users.values()) lyr.users.removeLayer(mk.marker);
   markers.users.clear(); S.users.clear();
 
@@ -650,26 +843,44 @@ $$('.sheet .close').forEach(b => b.onclick = closeSheets);
 /* ---------- Ping setzen ---------- */
 $('.kinds').innerHTML = Object.entries(KINDS).map(([k, v]) =>
   `<button class="kind ${k === S.pingKind ? 'sel' : ''}" data-kind="${k}" style="--k:${v.color}"><span>${v.emoji}</span>${v.label}</button>`).join('');
-$$('.kind').forEach(b => b.onclick = () => { S.pingKind = b.dataset.kind; $$('.kind').forEach(x => x.classList.toggle('sel', x === b)); });
+const hhmm = d => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+const showSeen = () => $('#seenWrap').classList.toggle('hidden', !ALERT_KINDS.includes(S.pingKind));
+$$('.kind').forEach(b => b.onclick = () => { S.pingKind = b.dataset.kind; $$('.kind').forEach(x => x.classList.toggle('sel', x === b)); showSeen(); });
+function seenFromInput() {
+  const v = $('#pingSeen').value;
+  if (!ALERT_KINDS.includes(S.pingKind) || !/^\d\d:\d\d$/.test(v)) return null;
+  const d = new Date(Date.now() + S.skew); const [h, mi] = v.split(':').map(Number);
+  d.setHours(h, mi, 0, 0);
+  if (d.getTime() > Date.now() + S.skew + 5 * 60e3) d.setDate(d.getDate() - 1); // z. B. 23:50 eingegeben kurz nach Mitternacht
+  return d.getTime();
+}
 function openPingSheet(at) {
   S.pingAt = at || null;
   $('#pingHere').classList.toggle('hidden', !at);
+  $('#pingAssign').classList.toggle('hidden', !at);
   $('#pingNote').value = '';
+  $('#pingSeen').value = hhmm(new Date(Date.now() + S.skew));
+  showSeen();
   $$('.sheet').forEach(s => s.classList.remove('open'));
   $('#sheetPing').classList.add('open');
 }
 function placePing(ll) {
-  send({ t: 'ping:add', lat: ll.lat, lng: ll.lng, kind: S.pingKind, note: $('#pingNote').value.trim() });
+  send({ t: 'ping:add', lat: ll.lat, lng: ll.lng, kind: S.pingKind, note: $('#pingNote').value.trim(), seen: seenFromInput() });
   closeSheets(); setBanner(null); S.pickMode = null;
   toast(`${KINDS[S.pingKind].emoji} ${KINDS[S.pingKind].label}-Ping gesetzt`);
 }
 $('#fabPing').onclick = () => openPingSheet(null);
 $('#pingHere').onclick = () => S.pingAt && placePing(S.pingAt);
 $('#pingMyPos').onclick = () => S.pos ? placePing(S.pos) : toast('Noch keine GPS-Position.');
+$('#pingAssign').onclick = () => S.pingAt && openAssign({ lat: S.pingAt.lat, lng: S.pingAt.lng, label: $('#pingNote').value.trim() || 'Ort auf der Karte' });
 $('#pingPick').onclick = () => { closeSheets(); S.pickMode = 'ping'; setBanner('Tippe auf die Karte, um den Ping zu setzen'); };
 
 map.on('click', e => {
   if (S.pickMode === 'ping') placePing(e.latlng);
+  else if (S.pickMode === 'move') {
+    send({ t: 'ping:move', id: S.moveId, lat: e.latlng.lat, lng: e.latlng.lng });
+    S.pickMode = null; S.moveId = null; setBanner(null);
+  }
   else if (S.pickMode === 'ring') { S.pickMode = null; setBanner(null); addRing({ lat: e.latlng.lat, lng: e.latlng.lng }); }
 });
 // Langes Drücken -> Ping an dieser Stelle (eigene Erkennung, funktioniert auch auf iOS)
@@ -731,8 +942,51 @@ document.addEventListener('click', e => {
   if (act === 'target') setTarget(id);
   if (act === 'fix-ping') { S.pingKind = 'drone'; $('#pingNote').value = 'aus Kreuzpeilung'; send({ t: 'ping:add', lat: +b.dataset.lat, lng: +b.dataset.lng, kind: 'drone', note: 'aus Kreuzpeilung' }); map.closePopup(); }
   if (act === 'del-ring') delRing(id, b.dataset.local === '1');
+  if (act === 'move-ping') { map.closePopup(); S.pickMode = 'move'; S.moveId = id; setBanner('↗ Tippe auf die neue Position des Pings'); }
+  if (act === 'assign') { map.closePopup(); openAssign({ lat: +b.dataset.lat, lng: +b.dataset.lng, label: b.dataset.label }); }
+  if (act === 'assign-to') assignTo(id);
+  if (act === 'task-done') { map.closePopup(); if (id === S.me.id) send({ t: 'sys', text: `✓ ${S.me.name} hat den Auftrag beendet` }); send({ t: 'task:del', uid: id }); }
+  if (act === 'navi') { const t = S.tasks.get(S.me.id); if (t) window.open(naviUrl(t), '_blank'); }
   if (act === 'goto-user') { const u = S.users.get(id); if (u && u.lat != null) { closeSheets(); S.follow = false; $('#mFollow').checked = false; map.setView([u.lat, u.lng], 16); } }
 });
+
+/* ---------- Auftrag vergeben ---------- */
+function openAssign(at) {
+  S.assignAt = at;
+  $('#assignWhat').textContent = at.label || 'Ort auf der Karte';
+  const list = [...S.users.values()].filter(u => u.online || u.id === S.me.id)
+    .sort((a, b) => (a.id === S.me.id) - (b.id === S.me.id) || a.name.localeCompare(b.name));
+  $('#assignList').innerHTML = list.map(u => {
+    const pos = userPos(u.id);
+    const d = pos ? `${fmtDist(dist(pos, at))} Luftlinie` : 'keine Position';
+    const busy = S.tasks.get(u.id) ? ' · hat schon einen Auftrag' : '';
+    return `<button class="list-item assign-btn" data-act="assign-to" data-id="${u.id}">
+      <span class="sw" style="background:${u.id === S.me.id ? '#2563eb' : colorFor(u.id)}"></span>
+      <div class="grow"><b>${esc(u.id === S.me.id ? u.name + ' (ich)' : u.name)}</b><div class="muted tiny">${d}${busy}</div></div><span>➜</span></button>`;
+  }).join('') || '<p class="muted">Niemand online.</p>';
+  $$('.sheet').forEach(s => s.classList.remove('open'));
+  $('#sheetAssign').classList.add('open');
+}
+async function assignTo(uid) {
+  const at = S.assignAt; if (!at) return;
+  const mode = $('#aMode').value;
+  closeSheets();
+  toast(`Route für ${userName(uid)} wird berechnet…`);
+  const from = userPos(uid);
+  const r = from ? await fetchRoute({ lat: from.lat, lng: from.lng }, at, mode) : null;
+  const task = { lat: at.lat, lng: at.lng, label: (at.label || '').slice(0, 100), mode };
+  if (r) Object.assign(task, r, { from: { lat: from.lat, lng: from.lng } });
+  send({ t: 'task:set', uid, task });
+  toast(r ? `🏁 ${userName(uid)}: ${fmtDist(r.dist)}, ca. ${fmtDur(r.dur)}` : `🏁 Auftrag an ${userName(uid)} vergeben${from ? ' (Route nicht verfügbar)' : ''}`);
+}
+$('#taskNavi').onclick = () => { const t = S.tasks.get(S.me.id); if (t) window.open(naviUrl(t), '_blank'); };
+$('#taskShow').onclick = () => {
+  const g = markers.tasks.get(S.me.id); if (!g) return;
+  S.follow = false; $('#mFollow').checked = false;
+  map.fitBounds(g.getBounds().extend(S.pos ? [S.pos.lat, S.pos.lng] : g.getBounds().getCenter()), { padding: [60, 60] });
+};
+$('#taskDone').onclick = () => { if (confirm('Auftrag als erledigt markieren?')) { send({ t: 'sys', text: `✓ ${S.me.name} hat den Auftrag erledigt` }); send({ t: 'task:del', uid: S.me.id }); } };
+setInterval(() => { for (const [uid, t] of S.tasks) if (now() - t.ts > TASK_TTL) delTask(uid); updateTaskBar(); }, 60e3);
 
 /* ---------- Peil-Modus ---------- */
 let camStream = null;

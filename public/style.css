@@ -29,7 +29,7 @@ button { cursor: pointer; border: 0; background: none; }
 .led { width: 10px; height: 10px; border-radius: 50%; flex: none; background: var(--green); box-shadow: 0 0 6px var(--green); }
 .led.off { background: var(--red); box-shadow: 0 0 6px var(--red); }
 
-#banner { position: fixed; top: calc(60px + var(--st)); left: 50%; transform: translateX(-50%); z-index: 1001; background: var(--amber); color: #111; font-weight: 600; padding: 8px 8px 8px 14px; border-radius: 12px; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 24px); box-shadow: 0 4px 14px rgba(0,0,0,.4); }
+#banner { position: fixed; top: calc(60px + var(--st) + var(--tb, 0px)); left: 50%; transform: translateX(-50%); z-index: 1001; background: var(--amber); color: #111; font-weight: 600; padding: 8px 8px 8px 14px; border-radius: 12px; display: flex; align-items: center; gap: 10px; max-width: calc(100% - 24px); box-shadow: 0 4px 14px rgba(0,0,0,.4); }
 #banner.target { background: var(--blue); color: #fff; }
 #bannerClose { font-size: 16px; padding: 2px 6px; color: inherit; }
 .arrow { display: inline-block; transition: transform .2s; }
@@ -102,8 +102,8 @@ label.check input { width: 20px; height: 20px; margin: 0; display: inline; }
 .sheet > header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; position: sticky; top: 0; }
 .sheet h2 { margin: 0; font-size: 18px; }
 .sheet .close { font-size: 18px; width: 36px; height: 36px; border-radius: 50%; background: var(--panel2); }
-.kinds { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin: 8px 0 12px; }
-.kind { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 4px; border-radius: 12px; background: var(--panel2); border: 2px solid transparent; font-size: 12px; }
+.kinds { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 8px 0 12px; }
+.kind { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 9px 2px; border-radius: 12px; background: var(--panel2); border: 2px solid transparent; font-size: 12px; }
 .kind span { font-size: 24px; }
 .kind.sel { border-color: var(--k, var(--blue)); background: color-mix(in srgb, var(--k) 25%, var(--panel2)); }
 #pingNote { width: 100%; }
@@ -149,3 +149,17 @@ details summary { cursor: pointer; font-weight: 600; margin: 12px 0 4px; }
 .owner-opt { margin-top: 6px; } .owner-opt summary { margin: 4px 0; font-weight: 400; }
 .owner-key { margin-top: 8px; padding: 8px 10px; border: 1px dashed var(--amber); border-radius: 10px; }
 .owner-key b { user-select: all; color: var(--amber); }
+
+/* Pings: Uhrzeit, Bewegungsspur */
+.pw { position: relative; width: 38px; height: 38px; }
+.pt { position: absolute; top: 44px; left: 50%; transform: translateX(-50%); background: rgba(11,18,32,.9); color: #fff; font-size: 11px; font-weight: 700; padding: 0 5px; border-radius: 6px; white-space: nowrap; }
+.ta { font-size: 15px; line-height: 18px; text-align: center; text-shadow: 0 0 3px #fff, 0 0 3px #fff; }
+.tt { display: inline-block; transform: translate(8px, -50%); background: rgba(11,18,32,.85); color: #fff; font-size: 10px; padding: 0 4px; border-radius: 5px; white-space: nowrap; }
+#seenWrap input { max-width: 160px; }
+/* Aufträge */
+.flag { font-size: 24px; line-height: 28px; white-space: nowrap; filter: drop-shadow(0 1px 2px #000); }
+.flag span { font-size: 11px; font-weight: 700; background: rgba(11,18,32,.9); color: #fff; padding: 1px 5px; border-radius: 6px; border-left: 4px solid; vertical-align: middle; margin-left: 2px; }
+#taskBar { position: fixed; top: calc(60px + var(--st)); left: calc(8px + var(--sl)); right: calc(8px + var(--sr)); z-index: 1002; background: #1e3a8a; border: 1px solid #3b82f6; border-radius: 14px; padding: 8px 10px; box-shadow: 0 6px 18px rgba(0,0,0,.45); }
+#taskText { font-size: 14px; } #taskText small { color: #bfdbfe; }
+#taskBar .row { margin-top: 6px; gap: 6px; } #taskBar button { padding: 7px 4px; border-radius: 9px; background: rgba(255,255,255,.15); font-size: 13px; font-weight: 600; }
+.assign-btn { width: 100%; text-align: left; }

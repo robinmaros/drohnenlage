@@ -9,9 +9,14 @@ laufen über Google Firebase im Gratis-Tarif „Spark“, ohne Kreditkarte.
 - **Karte:** OpenStreetMap, Satellit und Topografisch, umschaltbar oben rechts
 - **Live-Ortung** aller Teilnehmer über das Handy-GPS, mit **Blickrichtungskegel** (Kompass)
 - **Kompass** unten links. Antippen aktiviert ihn, beim iPhone nötig.
-- **Pings:** 🛸 Drohne, ❓ Verdacht, 🚩 Posten, ℹ️ Info. Setzen über den roten Knopf oder durch langes Drücken auf die Karte.
+- **Pings:** 🛸 Drohne, 🎮 Pilot, ❓ Verdacht, 🚩 Posten, ℹ️ Info. Drohne und Pilot tragen die **Sichtungszeit**
+  (auch nachträglich einstellbar) und lassen sich **verschieben**: Eine gestrichelte Pfeillinie mit Uhrzeiten zeigt den bisherigen Weg. Setzen über den roten Knopf oder durch langes Drücken auf die Karte.
   Bei einer Drohnensichtung bekommen alle Alarmton, Vibration und eine Meldung mit Entfernung.
 - **🎯 Ziel:** zeigt Entfernung, Kurs und einen Pfeil zum Ping
+- **👤 Person hinschicken:** über einen Ping, eine Kreuzpeilung oder langes Drücken auf die Karte. Die Person
+  bekommt einen Alarm, alle sehen die **Straßenroute** (Auto, zu Fuß, Fahrrad) mit Entfernung und Fahrzeit.
+  Mit „Navi“ öffnet sich Google Maps oder Apple Karten. Die Route wird unterwegs automatisch aktualisiert.
+  Routen kommen vom kostenlosen OpenStreetMap-Routingdienst der FOSSGIS (routing.openstreetmap.de).
 - **🧭 Peilung:** Kamera mit Fadenkreuz. Handy auf die Drohne richten und senden.
   Peilen zwei Personen von verschiedenen Orten, berechnet die App den **Kreuzpeilungspunkt ✖**.
 - **Räume** mit Code und Passwort. Der **Besitzer**:
