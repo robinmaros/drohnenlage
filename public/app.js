@@ -59,9 +59,9 @@ const clientId = store.get('clientId') || (() => {
 
 /* ================= Zustand ================= */
 const S = {
-  joined: false, me: { id: null, isOwner: false, name: '' }, room: null, skew: 0,
+  joined: false, me: { id: null, name: '' }, room: null, skew: 0,
   pos: null, compassH: null, compassTs: 0, tilt: 0,
-  users: new Map(), pings: new Map(), bearings: new Map(), tasks: new Map(), rings: [], localRings: [],
+  users: new Map(), pings: new Map(), bearings: new Map(), tasks: new Map(), rings: [],
   follow: true, pickMode: null, pingKind: 'drone', pingAt: null, target: null,
   unread: 0, sound: store.get('sound', true),
 };
@@ -116,7 +116,7 @@ function userIcon(name, color, heading, cls) {
        <path d="M50 50 L33.6 4.9 A48 48 0 0 1 66.4 4.9 Z" fill="url(#g${cls}${Math.round(heading)})"/>
        <line x1="50" y1="50" x2="50" y2="2" stroke="${color}" stroke-width="1.5" stroke-dasharray="3 2"/></svg>`;
   return L.divIcon({
-    className: '', iconSize: [120, 120], iconAnchor: [60, 60],
+    className: 'um-icon', iconSize: [120, 120], iconAnchor: [60, 60],
     html: `<div class="um ${cls}">${cone}<div class="dot" style="background:${color}"></div><div class="lbl">${esc(name)}</div></div>`,
   });
 }
@@ -175,7 +175,6 @@ function pingPopup(p) {
   if (!p) return '';
   const k = KINDS[p.kind] || KINDS.info;
   const rel = S.pos ? `<br>📏 ${fmtDist(dist(S.pos, p))} · Richtung ${fmtH(brg(S.pos, p))}` : '';
-  const canDel = p.by === S.me.id || S.me.isOwner;
   const moved = p.track.length ? `<br>↗ ${p.track.length}× bewegt · Strecke ${fmtDist(trackLen(p))} · erste Sichtung ${fmtTime(p.track[0].t)}` : '';
   return `<b>${k.emoji} ${k.label}</b>${p.note ? `<br>${esc(p.note)}` : ''}
     <br>🕒 ${ALERT_KINDS.includes(p.kind) ? 'Gesichtet' : 'Gesetzt'} ${fmtTime(seenOf(p))} (${ago(seenOf(p))})${moved}
@@ -183,7 +182,7 @@ function pingPopup(p) {
     <div class="pp-actions"><button data-act="target" data-id="${p.id}">🎯 Ziel</button>
     <button data-act="move-ping" data-id="${p.id}">↗ Verschieben</button></div>
     <div class="pp-actions"><button data-act="assign" data-lat="${p.lat}" data-lng="${p.lng}" data-label="${esc(k.emoji + ' ' + k.label + (p.note ? ': ' + p.note : ''))}">👤 Person hinschicken</button>
-    ${canDel ? `<button data-act="del-ping" data-id="${p.id}">🗑 Löschen</button>` : ''}</div>`;
+    <button data-act="del-ping" data-id="${p.id}">🗑 Löschen</button></div>`;
 }
 // Gestrichelte Pfeillinie: bisheriger Weg eines verschobenen Pings mit Uhrzeiten
 function renderTrack(p) {
@@ -356,10 +355,9 @@ function addBearing(b, fresh) {
   ]).addTo(lyr.bearings);
   g.bindPopup(() => {
     const x = S.bearings.get(b.id); if (!x) return '';
-    const canDel = x.by === S.me.id || S.me.isOwner;
     return `<b>🧭 Peilung ${fmtH(x.heading)}</b>${x.elev != null ? `<br>Erhebungswinkel ca. ${Math.round(x.elev)}°` : ''}${x.note ? `<br>${esc(x.note)}` : ''}
       <br><span class="muted">${esc(x.name)} · ${fmtTime(x.ts)} (${ago(x.ts)})</span>
-      ${canDel ? `<div class="pp-actions"><button data-act="del-bearing" data-id="${x.id}">🗑 Löschen</button></div>` : ''}`;
+      <div class="pp-actions"><button data-act="del-bearing" data-id="${x.id}">🗑 Löschen</button></div>`;
   });
   markers.bearings.set(b.id, g);
   if (fresh && b.by !== S.me.id) toast(`🧭 ${b.name} peilt ${fmtH(b.heading)}`);
@@ -410,12 +408,12 @@ function ringCenter(g) {
 }
 function renderRings() {
   lyr.rings.clearLayers();
-  for (const g of [...S.rings, ...S.localRings]) {
+  for (const g of S.rings) {
     const c = ringCenter(g);
     if (!c) continue;
     L.circleMarker([c.lat, c.lng], { radius: 4, color: g.color, fillOpacity: 1, interactive: false }).addTo(lyr.rings);
     for (const r of g.radii) {
-      L.circle([c.lat, c.lng], { radius: r * 1000, color: g.color, weight: 2, fill: false, opacity: 0.85, dashArray: g.local ? '6 6' : null, interactive: false }).addTo(lyr.rings);
+      L.circle([c.lat, c.lng], { radius: r * 1000, color: g.color, weight: 2, fill: false, opacity: 0.85, interactive: false }).addTo(lyr.rings);
       for (const b of [0, 180]) {
         const p = dest(c, b, r * 1000);
         L.marker([p.lat, p.lng], { interactive: false, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<span class="rl">${String(r).replace('.', ',')} km</span>` }) }).addTo(lyr.rings);
@@ -581,34 +579,24 @@ function sysChat(text) {
 async function fbJoin(req) {
   if (!configured) throw new Error('Die App ist noch nicht eingerichtet: Firebase-Daten fehlen in config.js.');
   await fbInit();
-  let code = (req.code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), ownerKey = req.ownerKey;
+  let code = (req.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (req.t === 'create') {
     for (let i = 0; ; i++) {
-      code = randStr(6); ownerKey = randStr(20, 'abcdefghijkmnpqrstuvwxyz23456789');
+      code = randStr(6);
       const key = await roomKey(code, req.password);
       try {
         await FB.update(FB.ref(fb.db), {
           [`rooms/${key}/meta`]: { name: req.roomName || 'Einsatz', code, owner: fb.uid, createdAt: FB.serverTimestamp() },
-          [`ownerSecrets/${key}`]: ownerKey,
-          [`admins/${key}/${fb.uid}`]: ownerKey,
         });
         break;
       } catch (e) { if (i > 3) throw e; }
     }
-    onMsg({ t: 'created', code, ownerKey });
+    onMsg({ t: 'created', code });
   }
   const key = await roomKey(code, req.password);
   let meta = null;
   try { meta = (await FB.get(FB.ref(fb.db, `rooms/${key}/meta`))).val(); } catch {}
   if (!meta) throw new Error('Raum nicht gefunden oder Passwort falsch.');
-  if (ownerKey) {
-    try { await FB.set(FB.ref(fb.db, `admins/${key}/${fb.uid}`), ownerKey); }
-    catch { if (req.ownerKeyTyped) toast('⚠️ Der Besitzer-Schlüssel ist falsch.'); }
-  }
-  let isOwner = false;
-  try { isOwner = (await FB.get(FB.ref(fb.db, `admins/${key}/${fb.uid}`))).exists(); } catch {}
-  if (isOwner && ownerKey) { const k = store.get('ownerKeys', {}); k[meta.code] = ownerKey; store.set('ownerKeys', k); }
-
   R.unsub.forEach(f => f()); R.unsub = [];
   R.key = key; R.joinedAt = Date.now() + S.skew;
   S.me.name = req.name;
@@ -617,7 +605,7 @@ async function fbJoin(req) {
   presence();
   if (!known) sysChat(`${req.name} ist beigetreten`);
 
-  onMsg({ t: 'joined', you: { id: fb.uid, isOwner }, room: { code: meta.code, name: meta.name, rings: [], pings: [], bearings: [], chat: [] }, users: [] });
+  onMsg({ t: 'joined', you: { id: fb.uid }, room: { code: meta.code, name: meta.name, rings: [], pings: [], bearings: [], chat: [] }, users: [] });
 
   // Live-Abos
   const fresh = ts => ts > R.joinedAt - 1000;
@@ -637,7 +625,11 @@ async function fbJoin(req) {
   on(FB.onChildAdded, rref('bearings'), s => { const b = { id: s.key, ...s.val() }; if (now() - b.ts < BEARING_TTL) onMsg({ t: 'bearing:add', bearing: b, fresh: fresh(b.ts) }); });
   on(FB.onChildRemoved, rref('bearings'), s => onMsg({ t: 'bearing:del', id: s.key }));
   on(FB.onChildAdded, FB.query(rref('chat'), FB.limitToLast(200)), s => { const m = { id: s.key, ...s.val() }; onMsg({ t: 'chat', msg: m, fresh: fresh(m.ts) }); });
-  on(FB.onValue, rref('rings'), s => { let r = []; try { r = JSON.parse(s.val() || '[]'); } catch {} onMsg({ t: 'rings', rings: Array.isArray(r) ? r : [] }); });
+  // Ringe: jede Ringgruppe ist ein eigener Eintrag, damit sich gleichzeitige Änderungen nicht überschreiben
+  const ringEvt = s => { const g = parseJSON(s.val(), null); if (g && g.radii) onMsg({ t: 'ring', ring: { ...g, id: s.key } }); };
+  on(FB.onChildAdded, rref('ringGroups'), ringEvt);
+  on(FB.onChildChanged, rref('ringGroups'), ringEvt);
+  on(FB.onChildRemoved, rref('ringGroups'), s => onMsg({ t: 'ring:del', id: s.key }));
 }
 
 // Abgelaufene Pings/Peilungen ausblenden; eigene (bzw. als Besitzer alle) auch aus der Datenbank löschen
@@ -646,7 +638,7 @@ setInterval(() => {
   for (const [col, map_, ttl, del] of [['pings', S.pings, PING_TTL, delPing], ['bearings', S.bearings, BEARING_TTL, delBearing]]) {
     for (const x of [...map_.values()]) if (now() - x.ts > ttl) {
       del(x.id);
-      if (x.by === fb.uid || S.me.isOwner) FB.remove(rref(`${col}/${x.id}`)).catch(() => {});
+      FB.remove(rref(`${col}/${x.id}`)).catch(() => {});
     }
   }
 }, 30e3);
@@ -693,7 +685,8 @@ function send(m) {
       FB.update(rref(), { pings: null, bearings: null }).then(() => sysChat(`${name} hat alle Pings und Peilungen gelöscht`)).catch(fail);
       break;
     case 'chat': FB.push(rref('chat'), { text: m.text, by: uid, name, ts }).catch(fail); break;
-    case 'rings:set': FB.set(rref('rings'), JSON.stringify(m.groups)).catch(fail); break;
+    case 'ring:add': { const { id, ...g } = m.ring; FB.set(rref('ringGroups/' + id), JSON.stringify(g)).catch(fail); break; }
+    case 'ring:del': FB.remove(rref('ringGroups/' + m.id)).catch(fail); break;
   }
   return true;
 }
@@ -713,8 +706,7 @@ function onMsg(m) {
       toast('⚠️ ' + m.msg);
       break;
     case 'created': {
-      const keys = store.get('ownerKeys', {}); keys[m.code] = m.ownerKey; store.set('ownerKeys', keys);
-      setTimeout(() => { openSheet('sheetMenu'); toast('Raum erstellt. Notiere dir den Besitzer-Schlüssel im Menü!', true); }, 600);
+      setTimeout(() => toast(`Raum erstellt – Code ${m.code}. Einladen über das Menü ☰`, true), 600);
       break;
     }
     case 'joined': onJoined(m); break;
@@ -735,7 +727,8 @@ function onMsg(m) {
     case 'bearing:del': delBearing(m.id); break;
     case 'pings:cleared':
       [...S.pings.keys()].forEach(delPing); [...S.bearings.keys()].forEach(delBearing); break;
-    case 'rings': S.rings = m.rings; renderRings(); break;
+    case 'ring': S.rings = [...S.rings.filter(g => g.id !== m.ring.id), m.ring]; renderRings(); break;
+    case 'ring:del': S.rings = S.rings.filter(g => g.id !== m.id); renderRings(); break;
     case 'chat': addChat(m.msg, m.fresh !== false); break;
   }
 }
@@ -743,12 +736,11 @@ function onMsg(m) {
 function onJoined(m) {
   const firstJoin = !S.joined;
   S.joined = true;
-  S.me.id = m.you.id; S.me.isOwner = m.you.isOwner;
+  S.me.id = m.you.id;
   S.room = { code: m.room.code, name: m.room.name };
   // Rejoin bei Verbindungsabbruch ohne erneute Eingabe
-  joinReq = { ...joinReq, t: 'join', code: m.room.code, ownerKey: store.get('ownerKeys', {})[m.room.code] };
-  delete joinReq.roomName; delete joinReq.ownerKeyTyped;
-  $('#menuOwnerKey').textContent = joinReq.ownerKey || '';
+  joinReq = { ...joinReq, t: 'join', code: m.room.code };
+  delete joinReq.roomName;
   store.set('session', { code: m.room.code, password: joinReq.password, name: joinReq.name });
   history.replaceState(null, '', `?room=${m.room.code}`);
 
@@ -761,7 +753,6 @@ function onJoined(m) {
   m.room.pings.forEach(p => addPing(p, false));
   m.room.bearings.forEach(b => addBearing(b, false));
   S.rings = m.room.rings;
-  S.localRings = store.get('localRings:' + m.room.code, []);
   renderRings();
   m.users.forEach(u => { S.users.set(u.id, u); renderUser(u); });
   $('#chatList').innerHTML = ''; S.unread = 0; updateBadge();
@@ -770,9 +761,6 @@ function onJoined(m) {
   $('#roomName').textContent = m.room.name;
   $('#menuTitle').textContent = m.room.name;
   $('#menuCode').textContent = m.room.code;
-  $('#ownerTag').classList.toggle('hidden', !S.me.isOwner);
-  $('#mClear').classList.toggle('hidden', !S.me.isOwner);
-  $('#ownerKeyRow').classList.toggle('hidden', !S.me.isOwner);
   renderCount();
   $('#join').classList.add('hidden');
   sendPos();
@@ -801,8 +789,7 @@ $('#jGo').onclick = () => {
   else {
     const code = $('#jCode').value.trim().toUpperCase();
     if (!code) return err('Bitte den Raum-Code eingeben.');
-    const typed = $('#jOwner').value.trim();
-    joinReq = { t: 'join', code, password: pw, name, clientId, ownerKey: typed || store.get('ownerKeys', {})[code], ownerKeyTyped: !!typed };
+    joinReq = { t: 'join', code, password: pw, name, clientId };
   }
   doJoin(joinReq, true);
 };
@@ -814,7 +801,7 @@ $('#jGo').onclick = () => {
     $('#jCode').value = sess.code; $('#jPw').value = sess.password || '';
     // automatisch wieder beitreten
     S.me.name = sess.name;
-    joinReq = { t: 'join', code: sess.code, password: sess.password, name: sess.name, clientId, ownerKey: store.get('ownerKeys', {})[sess.code] };
+    joinReq = { t: 'join', code: sess.code, password: sess.password, name: sess.name, clientId };
     autoJoin = true;
   }
 })();
@@ -987,7 +974,7 @@ document.addEventListener('click', e => {
   if (act === 'del-bearing') { send({ t: 'bearing:del', id }); map.closePopup(); }
   if (act === 'target') setTarget(id);
   if (act === 'fix-ping') { S.pingKind = 'drone'; $('#pingNote').value = 'aus Kreuzpeilung'; send({ t: 'ping:add', lat: +b.dataset.lat, lng: +b.dataset.lng, kind: 'drone', note: 'aus Kreuzpeilung' }); map.closePopup(); }
-  if (act === 'del-ring') delRing(id, b.dataset.local === '1');
+  if (act === 'del-ring') send({ t: 'ring:del', id });
   if (act === 'move-ping') { map.closePopup(); S.pickMode = 'move'; S.moveId = id; setBanner('↗ Tippe auf die neue Position des Pings'); }
   if (act === 'assign') { map.closePopup(); openAssign({ lat: +b.dataset.lat, lng: +b.dataset.lng, label: b.dataset.label }); }
   if (act === 'assign-to') assignTo(id);
@@ -1074,10 +1061,7 @@ $('#fabCenter').onclick = () => {
 
 /* ---------- Ringe ---------- */
 $('#fabRings').onclick = () => {
-  $('#rSharedWrap').classList.toggle('hidden', !S.me.isOwner);
-  $('#rHint').textContent = S.me.isOwner
-    ? 'Als Raumbesitzer legst du feste Ringe für alle fest. Ohne Haken sind sie nur für dich sichtbar.'
-    : 'Diese Ringe sind nur für dich sichtbar. Feste Ringe für alle legt der Raumbesitzer fest.';
+  $('#rHint').textContent = 'Ringe sind für alle im Raum sichtbar und können von jedem angelegt und gelöscht werden.';
   openSheet('sheetRings');
 };
 $('#rMode').onchange = () => {
@@ -1108,26 +1092,20 @@ function addRing(center) {
     color: $('#rColor').value,
     center: center === 'drone' ? { mode: 'drone' } : { mode: 'fixed', lat: center.lat, lng: center.lng }, radii,
   };
-  if (S.me.isOwner && $('#rShared').checked) send({ t: 'rings:set', groups: [...S.rings, g] });
-  else { g.local = true; S.localRings.push(g); store.set('localRings:' + S.room.code, S.localRings); renderRings(); }
+  send({ t: 'ring:add', ring: g });
   closeSheets();
   if (g.center.mode === 'fixed') map.fitBounds(L.latLng(g.center.lat, g.center.lng).toBounds(Math.max(...radii) * 2000), { padding: [20, 20] });
   if (g.center.mode === 'drone' && !latestDrone()) toast('Ringe erscheinen, sobald eine Drohnensichtung gemeldet wird.');
 }
-function delRing(id, local) {
-  if (local) { S.localRings = S.localRings.filter(g => g.id !== id); store.set('localRings:' + S.room.code, S.localRings); renderRings(); }
-  else send({ t: 'rings:set', groups: S.rings.filter(g => g.id !== id) });
-}
 function renderRingList() {
-  const row = (g, local) => {
-    const canDel = local || S.me.isOwner;
+  const row = g => {
     const where = g.center.mode === 'drone' ? 'um neueste Drohnensichtung' : `${g.center.lat.toFixed(4)}, ${g.center.lng.toFixed(4)}`;
     return `<div class="list-item"><span class="sw" style="background:${g.color}"></span>
-      <div class="grow"><b>${esc(g.name || 'Ringe')}</b> <span class="tag" style="background:${local ? '#64748b' : '#f59e0b'}">${local ? 'nur ich' : 'für alle'}</span>
+      <div class="grow"><b>${esc(g.name || 'Ringe')}</b>
       <div class="muted tiny">${g.radii.map(r => String(r).replace('.', ',')).join(' · ')} km – ${where}</div></div>
-      ${canDel ? `<button class="x" data-act="del-ring" data-id="${g.id}" data-local="${local ? 1 : 0}">🗑</button>` : ''}</div>`;
+      <button class="x" data-act="del-ring" data-id="${g.id}">🗑</button></div>`;
   };
-  $('#ringList').innerHTML = S.rings.map(g => row(g, false)).join('') + S.localRings.map(g => row(g, true)).join('');
+  $('#ringList').innerHTML = S.rings.map(row).join('');
 }
 
 /* ---------- Chat ---------- */

@@ -164,3 +164,7 @@ details summary { cursor: pointer; font-weight: 600; margin: 12px 0 4px; }
 #taskBar .row { margin-top: 6px; gap: 6px; } #taskBar button { padding: 7px 4px; border-radius: 9px; background: rgba(255,255,255,.15); font-size: 13px; font-weight: 600; }
 .assign-btn { width: 100%; text-align: left; }
 #login { z-index: 2100; }
+
+/* Personen-Marker: nur Punkt und Name antippbar, der Blickkegel lässt Tipps zu Pings darunter durch */
+.um-icon { pointer-events: none !important; }
+.um-icon .dot, .um-icon .lbl { pointer-events: auto; cursor: pointer; }
