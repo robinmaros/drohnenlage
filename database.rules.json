@@ -1,0 +1,63 @@
+{
+  "rules": {
+    // Die Raumliste ist nicht lesbar. Einen Raum findet nur, wer Code UND Passwort kennt,
+    // denn der Speicherort ($key) ist ein SHA-256-Hash aus beiden.
+    "rooms": {
+      "$key": {
+        ".read": "auth != null && data.child('meta').exists()",
+        "meta": {
+          ".write": "auth != null && !data.exists() && newData.child('owner').val() === auth.uid",
+          ".validate": "newData.hasChildren(['name', 'code', 'owner', 'createdAt']) && newData.child('name').isString() && newData.child('name').val().length <= 40"
+        },
+        "rings": {
+          ".write": "auth != null && root.child('admins').child($key).child(auth.uid).exists()",
+          ".validate": "newData.isString() && newData.val().length <= 20000"
+        },
+        "users": {
+          "$uid": {
+            ".write": "auth != null && auth.uid === $uid && root.child('rooms').child($key).child('meta').exists()",
+            ".validate": "newData.hasChildren(['name']) && newData.child('name').isString() && newData.child('name').val().length <= 30"
+          }
+        },
+        "pings": {
+          ".write": "auth != null && !newData.exists() && root.child('admins').child($key).child(auth.uid).exists()",
+          "$id": {
+            ".write": "auth != null && root.child('rooms').child($key).child('meta').exists() && ((!data.exists() && newData.child('by').val() === auth.uid) || (data.exists() && !newData.exists() && (data.child('by').val() === auth.uid || root.child('admins').child($key).child(auth.uid).exists())))",
+            ".validate": "newData.hasChildren(['lat', 'lng', 'kind', 'by', 'name', 'ts']) && newData.child('lat').isNumber() && newData.child('lng').isNumber() && newData.child('note').val().length <= 200"
+          }
+        },
+        "bearings": {
+          ".write": "auth != null && !newData.exists() && root.child('admins').child($key).child(auth.uid).exists()",
+          "$id": {
+            ".write": "auth != null && root.child('rooms').child($key).child('meta').exists() && ((!data.exists() && newData.child('by').val() === auth.uid) || (data.exists() && !newData.exists() && (data.child('by').val() === auth.uid || root.child('admins').child($key).child(auth.uid).exists())))",
+            ".validate": "newData.hasChildren(['lat', 'lng', 'heading', 'by', 'name', 'ts']) && newData.child('heading').isNumber() && newData.child('note').val().length <= 200"
+          }
+        },
+        "chat": {
+          "$id": {
+            ".write": "auth != null && root.child('rooms').child($key).child('meta').exists() && !data.exists() && newData.child('by').val() === auth.uid",
+            ".validate": "newData.hasChildren(['text', 'by', 'ts']) && newData.child('text').isString() && newData.child('text').val().length <= 500"
+          }
+        },
+        "$other": { ".validate": false }
+      }
+    },
+    // Geheimer Besitzer-Schlüssel je Raum: von niemandem lesbar, nur beim Erstellen schreibbar.
+    "ownerSecrets": {
+      "$key": {
+        ".write": "auth != null && !data.exists() && newData.parent().parent().child('rooms').child($key).child('meta').child('owner').val() === auth.uid",
+        ".validate": "newData.isString() && newData.val().length >= 16"
+      }
+    },
+    // Besitzer/Admins: Eintrag nur möglich mit dem richtigen Besitzer-Schlüssel.
+    "admins": {
+      "$key": {
+        "$uid": {
+          ".read": "auth != null && auth.uid === $uid",
+          ".write": "auth != null && auth.uid === $uid && newData.exists()",
+          ".validate": "newData.val() === newData.parent().parent().parent().child('ownerSecrets').child($key).val()"
+        }
+      }
+    }
+  }
+}

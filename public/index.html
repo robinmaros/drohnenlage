@@ -73,6 +73,9 @@
       <label>Raumname<input id="jRoomName" maxlength="40" placeholder="z. B. CGN Einsatz"></label>
     </div>
     <label>Raum-Passwort<input id="jPw" type="password" maxlength="100" placeholder="mind. 4 Zeichen"></label>
+    <details data-pane="join" class="owner-opt"><summary class="muted small">Ich bin Besitzer / Stellvertreter</summary>
+      <label>Besitzer-Schlüssel<input id="jOwner" maxlength="40" autocomplete="off" autocapitalize="none" placeholder="nur für Besitzer"></label>
+    </details>
     <p id="jErr" class="err hidden"></p>
     <button id="jGo" class="primary">Beitreten</button>
     <p class="muted tiny">Beim Beitreten wird dein Standort und deine Blickrichtung mit allen im Raum geteilt, solange die App offen ist.</p>
@@ -157,6 +160,8 @@
   <header><h2 id="menuTitle">Raum</h2><button class="close">✕</button></header>
   <div class="room-info">
     <div>Code: <b id="menuCode" class="mono"></b> <span id="ownerTag" class="tag hidden">Besitzer</span></div>
+    <div id="ownerKeyRow" class="owner-key hidden">Besitzer-Schlüssel: <b id="menuOwnerKey" class="mono"></b>
+      <div class="muted tiny">Gut aufschreiben! Damit wirst du auf einem anderen Handy wieder Besitzer. Gibst du ihn weiter, wird diese Person Stellvertreter (darf Ringe festlegen und Pings löschen).</div></div>
   </div>
   <div class="col">
     <button id="mShare" class="secondary">🔗 Einladungslink teilen</button>
@@ -170,6 +175,8 @@
 </section>
 
 <script src="vendor/leaflet/leaflet.js"></script>
+<script src="config.js"></script>
+<script src="vendor/firebase.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

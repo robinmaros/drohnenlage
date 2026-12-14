@@ -373,32 +373,161 @@ function sendPos() {
 }
 setInterval(() => { if (Date.now() - lastSent > 8000) sendPos(); }, 4000);
 
-/* ================= Verbindung ================= */
-let ws = null, retry = 0, joinReq = null;
-function connect() {
-  ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
-  ws.onopen = () => { retry = 0; setConn(true); if (joinReq) send(joinReq); };
-  ws.onmessage = e => { let m; try { m = JSON.parse(e.data); } catch { return; } onMsg(m); };
-  ws.onclose = () => { setConn(false); setTimeout(connect, Math.min(10000, 500 * 2 ** retry++)); };
+/* ================= Firebase-Anbindung ================= */
+const CFG = window.FIREBASE_CONFIG || {};
+const configured = !!(CFG.apiKey && CFG.databaseURL);
+const PING_TTL = 4 * 3600e3, BEARING_TTL = 15 * 60e3, USER_GONE = 30 * 60e3;
+let fb = null, fbReady = null, joinReq = null;
+const R = { key: null, unsub: [], joinedAt: 0 };
+
+async function sha256(t) {
+  const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
+  return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 }
-function send(m) { if (ws && ws.readyState === 1) { ws.send(JSON.stringify(m)); return true; } return false; }
+// Speicherort des Raums = Hash aus Code + Passwort -> ohne Passwort nicht auffindbar
+const roomKey = (code, pw) => sha256(code.toUpperCase() + '|' + pw);
+const randStr = (n, A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789') => [...crypto.getRandomValues(new Uint8Array(n))].map(x => A[x % A.length]).join('');
+
+function fbInit() {
+  if (fbReady) return fbReady;
+  fbReady = (async () => {
+    const app = FB.initializeApp(CFG);
+    const auth = FB.getAuth(app), db = FB.getDatabase(app);
+    if (CFG.emulator) {
+      FB.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+      FB.connectDatabaseEmulator(db, '127.0.0.1', 9000);
+    }
+    const cred = await FB.signInAnonymously(auth);
+    fb = { auth, db, uid: cred.user.uid };
+    FB.onValue(FB.ref(db, '.info/connected'), s => { setConn(!!s.val()); if (s.val() && R.key) presence(); });
+    FB.onValue(FB.ref(db, '.info/serverTimeOffset'), s => { S.skew = s.val() || 0; });
+    return fb;
+  })();
+  fbReady.catch(() => { fbReady = null; });
+  return fbReady;
+}
+const rref = p => FB.ref(fb.db, `rooms/${R.key}${p ? '/' + p : ''}`);
+function presence() {
+  const u = rref('users/' + fb.uid);
+  FB.onDisconnect(u).update({ online: false, offlineAt: FB.serverTimestamp() });
+  FB.update(u, { name: S.me.name, online: true }).catch(() => {});
+}
+function sysChat(text) {
+  FB.push(rref('chat'), { text, sys: true, by: fb.uid, name: S.me.name, ts: FB.serverTimestamp() }).catch(() => {});
+}
+
+async function fbJoin(req) {
+  if (!configured) throw new Error('Die App ist noch nicht eingerichtet: Firebase-Daten fehlen in config.js.');
+  await fbInit();
+  let code = (req.code || '').toUpperCase().replace(/[^A-Z0-9]/g, ''), ownerKey = req.ownerKey;
+  if (req.t === 'create') {
+    for (let i = 0; ; i++) {
+      code = randStr(6); ownerKey = randStr(20, 'abcdefghijkmnpqrstuvwxyz23456789');
+      const key = await roomKey(code, req.password);
+      try {
+        await FB.update(FB.ref(fb.db), {
+          [`rooms/${key}/meta`]: { name: req.roomName || 'Einsatz', code, owner: fb.uid, createdAt: FB.serverTimestamp() },
+          [`ownerSecrets/${key}`]: ownerKey,
+          [`admins/${key}/${fb.uid}`]: ownerKey,
+        });
+        break;
+      } catch (e) { if (i > 3) throw e; }
+    }
+    onMsg({ t: 'created', code, ownerKey });
+  }
+  const key = await roomKey(code, req.password);
+  let meta = null;
+  try { meta = (await FB.get(FB.ref(fb.db, `rooms/${key}/meta`))).val(); } catch {}
+  if (!meta) throw new Error('Raum nicht gefunden oder Passwort falsch.');
+  if (ownerKey) {
+    try { await FB.set(FB.ref(fb.db, `admins/${key}/${fb.uid}`), ownerKey); }
+    catch { if (req.ownerKeyTyped) toast('⚠️ Der Besitzer-Schlüssel ist falsch.'); }
+  }
+  let isOwner = false;
+  try { isOwner = (await FB.get(FB.ref(fb.db, `admins/${key}/${fb.uid}`))).exists(); } catch {}
+  if (isOwner && ownerKey) { const k = store.get('ownerKeys', {}); k[meta.code] = ownerKey; store.set('ownerKeys', k); }
+
+  R.unsub.forEach(f => f()); R.unsub = [];
+  R.key = key; R.joinedAt = Date.now() + S.skew;
+  S.me.name = req.name;
+  let known = false;
+  try { known = (await FB.get(rref('users/' + fb.uid))).exists(); } catch {}
+  presence();
+  if (!known) sysChat(`${req.name} ist beigetreten`);
+
+  onMsg({ t: 'joined', you: { id: fb.uid, isOwner }, room: { code: meta.code, name: meta.name, rings: [], pings: [], bearings: [], chat: [] }, users: [] });
+
+  // Live-Abos
+  const fresh = ts => ts > R.joinedAt - 1000;
+  const on = (fn, q, cb) => R.unsub.push(fn(q, cb));
+  const usr = s => { const v = s.val() || {}; return { id: s.key, name: v.name || '?', lat: v.lat ?? null, lng: v.lng ?? null, acc: v.acc ?? null, heading: v.heading ?? null, ts: v.ts || 0, online: !!v.online, offlineAt: v.offlineAt || 0 }; };
+  const userEvt = s => { const u = usr(s); if (!u.online && now() - u.offlineAt > USER_GONE) return onMsg({ t: 'user:left', id: u.id }); onMsg({ t: 'user', user: u }); };
+  on(FB.onChildAdded, rref('users'), userEvt);
+  on(FB.onChildChanged, rref('users'), userEvt);
+  on(FB.onChildRemoved, rref('users'), s => onMsg({ t: 'user:left', id: s.key }));
+  on(FB.onChildAdded, rref('pings'), s => { const p = { id: s.key, ...s.val() }; if (now() - p.ts < PING_TTL) onMsg({ t: 'ping:add', ping: p, fresh: fresh(p.ts) }); });
+  on(FB.onChildRemoved, rref('pings'), s => onMsg({ t: 'ping:del', id: s.key }));
+  on(FB.onChildAdded, rref('bearings'), s => { const b = { id: s.key, ...s.val() }; if (now() - b.ts < BEARING_TTL) onMsg({ t: 'bearing:add', bearing: b, fresh: fresh(b.ts) }); });
+  on(FB.onChildRemoved, rref('bearings'), s => onMsg({ t: 'bearing:del', id: s.key }));
+  on(FB.onChildAdded, FB.query(rref('chat'), FB.limitToLast(200)), s => { const m = { id: s.key, ...s.val() }; onMsg({ t: 'chat', msg: m, fresh: fresh(m.ts) }); });
+  on(FB.onValue, rref('rings'), s => { let r = []; try { r = JSON.parse(s.val() || '[]'); } catch {} onMsg({ t: 'rings', rings: Array.isArray(r) ? r : [] }); });
+}
+
+// Abgelaufene Pings/Peilungen ausblenden; eigene (bzw. als Besitzer alle) auch aus der Datenbank löschen
+setInterval(() => {
+  if (!R.key) return;
+  for (const [col, map_, ttl, del] of [['pings', S.pings, PING_TTL, delPing], ['bearings', S.bearings, BEARING_TTL, delBearing]]) {
+    for (const x of [...map_.values()]) if (now() - x.ts > ttl) {
+      del(x.id);
+      if (x.by === fb.uid || S.me.isOwner) FB.remove(rref(`${col}/${x.id}`)).catch(() => {});
+    }
+  }
+}, 30e3);
+
+function send(m) {
+  if (!fb || !R.key) return false;
+  const uid = fb.uid, name = S.me.name, ts = FB.serverTimestamp();
+  const fail = e => toast('⚠️ Nicht möglich: ' + (/permission/i.test(e.message) ? 'keine Berechtigung' : e.message));
+  switch (m.t) {
+    case 'pos':
+      FB.update(rref('users/' + uid), { name, online: true, lat: m.lat, lng: m.lng, acc: m.acc ?? null, heading: m.heading ?? null, ts }).catch(() => {});
+      break;
+    case 'ping:add':
+      FB.push(rref('pings'), { lat: m.lat, lng: m.lng, kind: m.kind, note: m.note || '', by: uid, name, ts }).catch(fail);
+      if (m.kind === 'drone') sysChat(`🛸 ${name} meldet eine Drohnensichtung${m.note ? ': ' + m.note : ''}`);
+      break;
+    case 'ping:del': FB.remove(rref('pings/' + m.id)).catch(fail); break;
+    case 'bearing:add':
+      FB.push(rref('bearings'), { lat: m.lat, lng: m.lng, heading: m.heading, elev: m.elev ?? null, note: m.note || '', by: uid, name, ts }).catch(fail);
+      sysChat(`🧭 ${name} peilt ${Math.round(m.heading)}°${m.note ? ': ' + m.note : ''}`);
+      break;
+    case 'bearing:del': FB.remove(rref('bearings/' + m.id)).catch(fail); break;
+    case 'pings:clear':
+      FB.update(rref(), { pings: null, bearings: null }).then(() => sysChat(`${name} hat alle Pings und Peilungen gelöscht`)).catch(fail);
+      break;
+    case 'chat': FB.push(rref('chat'), { text: m.text, by: uid, name, ts }).catch(fail); break;
+    case 'rings:set': FB.set(rref('rings'), JSON.stringify(m.groups)).catch(fail); break;
+  }
+  return true;
+}
+async function leaveRoom() {
+  if (!fb || !R.key) return;
+  const u = rref('users/' + fb.uid);
+  try { await FB.onDisconnect(u).cancel(); await FB.remove(u); } catch {}
+}
 function setConn(on) { $('#conn').classList.toggle('off', !on); }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') {
-    if (!ws || ws.readyState > 1) { retry = 0; connect(); }
-    if (wakeWanted) requestWake();
-    sendPos();
-  }
+  if (document.visibilityState === 'visible') { if (wakeWanted) requestWake(); sendPos(); }
 });
 
 function onMsg(m) {
   switch (m.t) {
     case 'error':
-      if (m.ctx === 'join' && !S.joined) { $('#jErr').textContent = m.msg; $('#jErr').classList.remove('hidden'); $('#jGo').disabled = false; joinReq = null; }
-      else toast('⚠️ ' + m.msg);
+      toast('⚠️ ' + m.msg);
       break;
     case 'created': {
       const keys = store.get('ownerKeys', {}); keys[m.code] = m.ownerKey; store.set('ownerKeys', keys);
+      setTimeout(() => { openSheet('sheetMenu'); toast('Raum erstellt. Notiere dir den Besitzer-Schlüssel im Menü!', true); }, 600);
       break;
     }
     case 'joined': onJoined(m); break;
@@ -408,25 +537,26 @@ function onMsg(m) {
       const mk = markers.users.get(m.id); if (mk) { lyr.users.removeLayer(mk.marker); markers.users.delete(m.id); }
       renderCount(); refreshUsers(); break;
     }
-    case 'ping:add': addPing(m.ping, true); break;
+    case 'ping:add': if (!S.pings.has(m.ping.id)) addPing(m.ping, m.fresh !== false); break;
     case 'ping:del': delPing(m.id); break;
-    case 'bearing:add': addBearing(m.bearing, true); break;
+    case 'bearing:add': if (!S.bearings.has(m.bearing.id)) addBearing(m.bearing, m.fresh !== false); break;
     case 'bearing:del': delBearing(m.id); break;
     case 'pings:cleared':
       [...S.pings.keys()].forEach(delPing); [...S.bearings.keys()].forEach(delBearing); break;
     case 'rings': S.rings = m.rings; renderRings(); break;
-    case 'chat': addChat(m.msg, true); break;
+    case 'chat': addChat(m.msg, m.fresh !== false); break;
   }
 }
 
 function onJoined(m) {
   const firstJoin = !S.joined;
-  S.joined = true; S.skew = m.now - Date.now();
+  S.joined = true;
   S.me.id = m.you.id; S.me.isOwner = m.you.isOwner;
   S.room = { code: m.room.code, name: m.room.name };
   // Rejoin bei Verbindungsabbruch ohne erneute Eingabe
   joinReq = { ...joinReq, t: 'join', code: m.room.code, ownerKey: store.get('ownerKeys', {})[m.room.code] };
-  delete joinReq.roomName;
+  delete joinReq.roomName; delete joinReq.ownerKeyTyped;
+  $('#menuOwnerKey').textContent = joinReq.ownerKey || '';
   store.set('session', { code: m.room.code, password: joinReq.password, name: joinReq.name });
   history.replaceState(null, '', `?room=${m.room.code}`);
 
@@ -449,6 +579,7 @@ function onJoined(m) {
   $('#menuCode').textContent = m.room.code;
   $('#ownerTag').classList.toggle('hidden', !S.me.isOwner);
   $('#mClear').classList.toggle('hidden', !S.me.isOwner);
+  $('#ownerKeyRow').classList.toggle('hidden', !S.me.isOwner);
   renderCount();
   $('#join').classList.add('hidden');
   sendPos();
@@ -477,11 +608,10 @@ $('#jGo').onclick = () => {
   else {
     const code = $('#jCode').value.trim().toUpperCase();
     if (!code) return err('Bitte den Raum-Code eingeben.');
-    joinReq = { t: 'join', code, password: pw, name, clientId, ownerKey: store.get('ownerKeys', {})[code] };
+    const typed = $('#jOwner').value.trim();
+    joinReq = { t: 'join', code, password: pw, name, clientId, ownerKey: typed || store.get('ownerKeys', {})[code], ownerKeyTyped: !!typed };
   }
-  $('#jGo').disabled = true;
-  setTimeout(() => { $('#jGo').disabled = false; }, 4000);
-  if (!send(joinReq)) toast('Keine Verbindung zum Server – versuche erneut…');
+  doJoin(joinReq, true);
 };
 (() => {
   const sess = store.get('session', null), qs = new URLSearchParams(location.search).get('room');
@@ -492,8 +622,21 @@ $('#jGo').onclick = () => {
     // automatisch wieder beitreten
     S.me.name = sess.name;
     joinReq = { t: 'join', code: sess.code, password: sess.password, name: sess.name, clientId, ownerKey: store.get('ownerKeys', {})[sess.code] };
+    doJoin(joinReq, false);
   }
 })();
+async function doJoin(req, interactive) {
+  const btn = $('#jGo');
+  btn.disabled = true; btn.dataset.label ||= btn.textContent; btn.textContent = 'Verbinde…';
+  try { await fbJoin(req); }
+  catch (e) {
+    console.warn(e);
+    $('#join').classList.remove('hidden');
+    $('#jErr').textContent = /network|offline|unavailable/i.test(e.message) ? 'Keine Internetverbindung – bitte erneut versuchen.' : e.message;
+    $('#jErr').classList.remove('hidden');
+    if (!interactive && /nicht gefunden/.test(e.message)) store.set('session', null);
+  } finally { btn.disabled = false; btn.textContent = joinTab === 'join' ? 'Beitreten' : 'Raum erstellen'; }
+}
 
 /* ================= Sheets ================= */
 function openSheet(id) {
@@ -742,8 +885,8 @@ $('#mSound').onchange = e => { S.sound = e.target.checked; store.set('sound', S.
 $('#mClear').onclick = () => { if (confirm('Wirklich alle Pings und Peilungen für alle löschen?')) send({ t: 'pings:clear' }); };
 $('#mLeave').onclick = () => {
   if (!confirm('Raum verlassen? Dein Standort wird dann nicht mehr geteilt.')) return;
-  send({ t: 'leave' }); store.set('session', null);
-  location.href = location.pathname;
+  store.set('session', null);
+  leaveRoom().finally(() => { location.href = location.pathname; });
 };
 // Bildschirm anlassen (Wake Lock)
 let wakeLock = null, wakeWanted = store.get('wake', true);
@@ -759,5 +902,6 @@ document.addEventListener('click', function once() { if (wakeWanted) requestWake
 
 /* ================= Start ================= */
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
-connect();
+setConn(false);
+if (!configured) { $('#jErr').textContent = 'Die App ist noch nicht eingerichtet: In config.js fehlen die Firebase-Daten (siehe Anleitung).'; $('#jErr').classList.remove('hidden'); }
 })();
