@@ -90,12 +90,7 @@
       <button class="tab active" data-tab="join">Raum beitreten</button>
       <button class="tab" data-tab="create">Raum erstellen</button>
     </div>
-    <div data-pane="join">
-      <label>Raum-Code<input id="jCode" maxlength="12" autocapitalize="characters" placeholder="z. B. K7Q2PX"></label>
-    </div>
-    <div data-pane="create" class="hidden">
-      <label>Raumname<input id="jRoomName" maxlength="40" placeholder="z. B. CGN Einsatz"></label>
-    </div>
+    <label>Raumname<input id="jRoomName" maxlength="40" placeholder="z. B. CGN Einsatz" autocomplete="off"></label>
     <label>Raum-Passwort<input id="jPw" type="password" maxlength="100" placeholder="mind. 4 Zeichen"></label>
     <p id="jErr" class="err hidden"></p>
     <button id="jGo" class="primary">Beitreten</button>
@@ -223,7 +218,7 @@
 <section id="sheetMenu" class="sheet">
   <header><h2 id="menuTitle">Raum</h2><button class="close">✕</button></header>
   <div class="room-info">
-    <div>Code: <b id="menuCode" class="mono"></b></div>
+    <div class="muted small">Zum Beitreten brauchen Kollegen nur Raumname und Raum-Passwort.</div>
   </div>
   <div class="col">
     <button id="mShare" class="secondary">🔗 Einladungslink teilen</button>

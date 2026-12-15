@@ -6,7 +6,7 @@ und lässt sich zum Startbildschirm hinzufügen.
 ## Funktionen
 
 - **Zugang** nur mit gemeinsamem Benutzernamen und Passwort
-- **Räume** mit Code und Passwort. Im Raum darf jeder alles.
+- **Räume** mit Raumname und Passwort. Im Raum darf jeder alles.
 - **Karte:** OpenStreetMap, Satellit und Topografisch, wahlweise dunkel
 - **Offizielle Drohnen-Geozonen** der DFS (dipul): Flughafen-Sperrzonen, Kontrollzonen, Flugbeschränkungsgebiete,
   temporäre Einschränkungen, jeweils zuschaltbar

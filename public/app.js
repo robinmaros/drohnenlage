@@ -597,8 +597,11 @@ async function sha256(t) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
   return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 }
-// Speicherort des Raums = Hash aus Code + Passwort -> ohne Passwort nicht auffindbar
-const roomKey = (code, pw) => sha256(code.toUpperCase() + '|' + pw);
+// Speicherort des Raums = Hash aus Raumname + Passwort -> ohne Passwort nicht auffindbar.
+// Groß-/Kleinschreibung und doppelte Leerzeichen im Namen spielen keine Rolle.
+const normRoom = n => (n || '').trim().replace(/\s+/g, ' ').toLowerCase();
+const roomKey = (name, pw) => sha256('raum:' + normRoom(name) + '|' + pw);
+const legacyKey = (code, pw) => sha256(code.toUpperCase() + '|' + pw); // alte Räume mit Code
 const randStr = (n, A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789') => [...crypto.getRandomValues(new Uint8Array(n))].map(x => A[x % A.length]).join('');
 
 function fbInit() {
@@ -632,23 +635,24 @@ function sysChat(text) {
 async function fbJoin(req) {
   if (!configured) throw new Error('Die App ist noch nicht eingerichtet: Firebase-Daten fehlen in config.js.');
   await fbInit();
-  let code = (req.code || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const room = (req.room || '').trim().replace(/\s+/g, ' ');
+  if (!room) throw new Error('Bitte den Raumnamen eingeben.');
+  const getMeta = async k => { try { return (await FB.get(FB.ref(fb.db, `rooms/${k}/meta`))).val(); } catch { return null; } };
+  let key = await roomKey(room, req.password), meta = null;
   if (req.t === 'create') {
-    for (let i = 0; ; i++) {
-      code = randStr(6);
-      const key = await roomKey(code, req.password);
-      try {
-        await FB.update(FB.ref(fb.db), {
-          [`rooms/${key}/meta`]: { name: req.roomName || 'Einsatz', code, owner: fb.uid, createdAt: FB.serverTimestamp() },
-        });
-        break;
-      } catch (e) { if (i > 3) throw e; }
+    try {
+      await FB.update(FB.ref(fb.db), {
+        [`rooms/${key}/meta`]: { name: room, code: normRoom(room), owner: fb.uid, createdAt: FB.serverTimestamp() },
+      });
+      onMsg({ t: 'created', name: room });
+    } catch (e) {
+      if (!(await getMeta(key))) throw e;
+      onMsg({ t: 'error', msg: `Den Raum „${room}“ gibt es schon – du bist ihm beigetreten.` });
     }
-    onMsg({ t: 'created', code });
   }
-  const key = await roomKey(code, req.password);
-  let meta = null;
-  try { meta = (await FB.get(FB.ref(fb.db, `rooms/${key}/meta`))).val(); } catch {}
+  meta = await getMeta(key);
+  // Rückfall: alter Raum mit 6-stelligem Code
+  if (!meta && /^[A-Za-z0-9]{6}$/.test(room)) { const k = await legacyKey(room, req.password); meta = await getMeta(k); if (meta) key = k; }
   if (!meta) throw new Error('Raum nicht gefunden oder Passwort falsch.');
   R.unsub.forEach(f => f()); R.unsub = [];
   R.key = key; R.joinedAt = Date.now() + S.skew;
@@ -658,7 +662,7 @@ async function fbJoin(req) {
   presence();
   if (!known) sysChat(`${req.name} ist beigetreten`);
 
-  onMsg({ t: 'joined', you: { id: fb.uid }, room: { code: meta.code, name: meta.name, rings: [], pings: [], bearings: [], chat: [] }, users: [] });
+  onMsg({ t: 'joined', you: { id: fb.uid }, room: { code: req.room.trim(), name: meta.name, rings: [], pings: [], bearings: [], chat: [] }, users: [] });
 
   // Live-Abos
   const fresh = ts => ts > R.joinedAt - 1000;
@@ -767,7 +771,7 @@ function onMsg(m) {
       toast('⚠️ ' + m.msg);
       break;
     case 'created': {
-      setTimeout(() => toast(`Raum erstellt – Code ${m.code}. Einladen über das Menü ☰`, true), 600);
+      setTimeout(() => toast(`Raum „${m.name}“ erstellt. Kollegen brauchen nur Raumname und Passwort.`, true), 600);
       break;
     }
     case 'joined': onJoined(m); break;
@@ -805,10 +809,9 @@ function onJoined(m) {
   S.me.id = m.you.id;
   S.room = { code: m.room.code, name: m.room.name };
   // Rejoin bei Verbindungsabbruch ohne erneute Eingabe
-  joinReq = { ...joinReq, t: 'join', code: m.room.code };
-  delete joinReq.roomName;
-  store.set('session', { code: m.room.code, password: joinReq.password, name: joinReq.name });
-  history.replaceState(null, '', `?room=${m.room.code}`);
+  joinReq = { ...joinReq, t: 'join', room: m.room.code };
+  store.set('session', { room: m.room.code, password: joinReq.password, name: joinReq.name });
+  history.replaceState(null, '', `?raum=${encodeURIComponent(m.room.name)}`);
 
   for (const l of Object.values(lyr)) if (l !== lyr.users) l.clearLayers();
   markers.pings.clear(); markers.bearings.clear(); markers.tracks.clear(); markers.tasks.clear(); markers.places.clear(); markers.drawings.clear();
@@ -826,7 +829,6 @@ function onJoined(m) {
 
   $('#roomName').textContent = m.room.name;
   $('#menuTitle').textContent = m.room.name;
-  $('#menuCode').textContent = m.room.code;
   if (S.me.unit) $('#mUnit').value = S.me.unit;
   else setTimeout(() => { openSheet('sheetMenu'); toast('Bitte wähle im Menü deine Einheit (MOT, Jammer-MOT, Fußstreife, Leitstelle).', true); }, 1200);
   renderCount();
@@ -856,23 +858,21 @@ $('#jGo').onclick = () => {
   if (!unit) return err('Bitte deine Einheit wählen.');
   S.me.name = name; store.set('name', name);
   S.me.unit = unit; store.set('unit', unit);
-  if (joinTab === 'create') joinReq = { t: 'create', roomName: $('#jRoomName').value.trim(), password: pw, name, clientId };
-  else {
-    const code = $('#jCode').value.trim().toUpperCase();
-    if (!code) return err('Bitte den Raum-Code eingeben.');
-    joinReq = { t: 'join', code, password: pw, name, clientId };
-  }
+  const room = $('#jRoomName').value.trim();
+  if (!room) return err('Bitte den Raumnamen eingeben.');
+  joinReq = { t: joinTab === 'create' ? 'create' : 'join', room, password: pw, name, clientId };
   doJoin(joinReq, true);
 };
 (() => {
-  const sess = store.get('session', null), qs = new URLSearchParams(location.search).get('room');
+  const sp = new URLSearchParams(location.search), qs = sp.get('raum') || sp.get('room');
+  const sess = store.get('session', null), sRoom = sess && (sess.room || sess.code);
   $('#jName').value = store.get('name', '');
-  if (qs) $('#jCode').value = qs.toUpperCase();
-  if (sess && (!qs || qs.toUpperCase() === sess.code)) {
-    $('#jCode').value = sess.code; $('#jPw').value = sess.password || '';
+  if (qs) $('#jRoomName').value = qs;
+  if (sRoom && (!qs || normRoom(qs) === normRoom(sRoom))) {
+    $('#jRoomName').value = sRoom; $('#jPw').value = sess.password || '';
     // automatisch wieder beitreten
     S.me.name = sess.name;
-    joinReq = { t: 'join', code: sess.code, password: sess.password, name: sess.name, clientId };
+    joinReq = { t: 'join', room: sRoom, password: sess.password, name: sess.name, clientId };
     autoJoin = true;
   }
 })();
@@ -1399,8 +1399,8 @@ setInterval(() => refreshUsers(false), 3000);
 /* ---------- Menü ---------- */
 $('#menuBtn').onclick = () => openSheet('sheetMenu');
 $('#mShare').onclick = async () => {
-  const url = `${location.origin}${location.pathname}?room=${S.room.code}`;
-  const text = `Tritt dem Raum „${S.room.name}“ in der Drohnenlage-App bei. Code: ${S.room.code} (Passwort bekommst du separat)`;
+  const url = `${location.origin}${location.pathname}?raum=${encodeURIComponent(S.room.name)}`;
+  const text = `Tritt dem Raum „${S.room.name}“ in der Drohnenlage-App bei. Das Raum-Passwort bekommst du separat.`;
   try {
     if (navigator.share) await navigator.share({ title: 'Drohnenlage', text, url });
     else { await navigator.clipboard.writeText(`${text}\n${url}`); toast('Link kopiert'); }
