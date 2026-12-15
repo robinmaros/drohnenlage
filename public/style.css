@@ -225,3 +225,13 @@ details summary { cursor: pointer; font-weight: 600; margin: 12px 0 4px; }
 .adm-top .grow { flex: 1; }
 .adm-top button { padding: 6px 10px; width: auto; }
 .linkish { background: none; border: 0; color: var(--muted, #94a3b8); font-size: 13px; margin-top: 8px; text-decoration: underline; width: 100%; }
+
+/* ---------- E-Akte & Löschfrist ---------- */
+#retBar { position: fixed; left: calc(10px + var(--sl)); top: calc(64px + var(--st) + var(--tb, 0px)); z-index: 1000; background: #7c2d12; color: #fff; border: 1px solid #f97316; border-radius: 12px; padding: 8px 12px; font-size: 13px; font-weight: 600; max-width: calc(100% - 100px); box-shadow: 0 4px 14px rgba(0,0,0,.45); text-align: left; }
+.ret-group { border: 1px solid var(--line); border-radius: 12px; margin: 8px 0; padding: 6px 10px; }
+.ret-group summary { cursor: pointer; font-weight: 600; padding: 4px 0; display: flex; align-items: center; gap: 6px; }
+.ret-group summary label, .ret-item { display: flex; gap: 10px; align-items: flex-start; }
+.ret-item { padding: 6px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.ret-group input[type=checkbox] { width: 20px; height: 20px; margin: 0; flex: none; }
+button.primary.danger { background: #b91c1c; }
+#sheetAkte textarea { display: block; width: 100%; margin-top: 4px; font: inherit; font-size: 16px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; resize: vertical; }

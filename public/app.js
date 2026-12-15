@@ -588,21 +588,122 @@ setInterval(() => { if (Date.now() - lastSent > 8000) sendPos(); }, 4000);
 const CFG = window.FIREBASE_CONFIG || {};
 const configured = !!(CFG.apiKey && CFG.databaseURL);
 const TASK_TTL = 12 * 3600e3;
-const normPing = s => { const v = s.val() || {}; return { id: s.key, ...v, track: parseJSON(v.track, []) }; };
 const PING_TTL = 4 * 3600e3, BEARING_TTL = 15 * 60e3, USER_GONE = 30 * 60e3;
+const RETAIN = 24 * 3600e3; // Löschfrist: ältere Einträge werden zum Löschen vorgeschlagen (nie automatisch)
 let fb = null, fbReady = null, joinReq = null, autoJoin = false;
-const R = { key: null, unsub: [], joinedAt: 0 };
+// ck = AES-Schlüssel des Raums (nur auf den Geräten, nie in der Datenbank). null = alter, unverschlüsselter Raum
+const R = { key: null, unsub: [], joinedAt: 0, ck: null, gen: 0, q: Promise.resolve() };
 
 async function sha256(t) {
   const b = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t));
   return [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, '0')).join('');
 }
-// Speicherort des Raums = Hash aus Raumname + Passwort -> ohne Passwort nicht auffindbar.
 // Groß-/Kleinschreibung und doppelte Leerzeichen im Namen spielen keine Rolle.
 const normRoom = n => (n || '').trim().replace(/\s+/g, ' ').toLowerCase();
-const roomKey = (name, pw) => sha256('raum:' + normRoom(name) + '|' + pw);
-const legacyKey = (code, pw) => sha256(code.toUpperCase() + '|' + pw); // alte Räume mit Code
+const roomKey = (name, pw) => sha256('raum:' + normRoom(name) + '|' + pw);     // unverschlüsselte Räume (alt)
+const legacyKey = (code, pw) => sha256(code.toUpperCase() + '|' + pw);        // alte Räume mit Code
 const randStr = (n, A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789') => [...crypto.getRandomValues(new Uint8Array(n))].map(x => A[x % A.length]).join('');
+
+/* ---------- Ende-zu-Ende-Verschlüsselung ----------
+   Aus Raumname + Passwort werden per PBKDF2 (250.000 Runden) 512 Bit abgeleitet:
+   die erste Hälfte ist der AES-256-GCM-Schlüssel, die zweite Hälfte der Speicherort in der Datenbank.
+   Der Server sieht nur den Speicherort und verschlüsselte Inhalte – nie den Schlüssel. */
+const TE = new TextEncoder(), TD = new TextDecoder();
+const b64 = u8 => { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000)); return btoa(s); };
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+const hex = u8 => [...u8].map(x => x.toString(16).padStart(2, '0')).join('');
+const importAes = raw => crypto.subtle.importKey('raw', raw, 'AES-GCM', true, ['encrypt', 'decrypt']);
+async function deriveRoom(name, pw) {
+  const base = await crypto.subtle.importKey('raw', TE.encode(normRoom(name) + '|' + pw), 'PBKDF2', false, ['deriveBits']);
+  const bits = new Uint8Array(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: TE.encode('drohnenlage-e2e-v2'), iterations: 250000 }, base, 512));
+  return { key: 'e' + hex(bits.slice(32, 64)), ck: await importAes(bits.slice(0, 32)) };
+}
+async function sealWith(k, obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, TE.encode(JSON.stringify(obj))));
+  const out = new Uint8Array(12 + ct.length); out.set(iv); out.set(ct, 12);
+  return 'v1.' + b64(out);
+}
+async function openWith(k, s) {
+  const u = unb64(String(s).slice(3));
+  return JSON.parse(TD.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: u.slice(0, 12) }, k, u.slice(12))));
+}
+const isSealed = v => typeof v === 'string' && v.startsWith('v1.');
+// Datensatz schreiben: "plain" bleibt lesbar (nur Technik: wer/wann), "secret" wird verschlüsselt
+async function pack(plain, secret) { return R.ck ? { ...plain, e: await sealWith(R.ck, secret) } : { ...plain, ...secret }; }
+async function unpack(v) {
+  if (!v || typeof v !== 'object' || !isSealed(v.e)) return v || {};
+  const { e, ...rest } = v;
+  if (!R.ck) return null;
+  try { return { ...rest, ...(await openWith(R.ck, e)) }; } catch { return null; }
+}
+// Zeichnungen/Ringe sind JSON-Texte
+const packStr = async obj => R.ck ? sealWith(R.ck, obj) : JSON.stringify(obj);
+async function unpackStr(v) {
+  if (isSealed(v)) { if (!R.ck) return null; try { return await openWith(R.ck, v); } catch { return null; } }
+  return parseJSON(v, null);
+}
+
+/* ---------- Admin-Zugriff auf verschlüsselte Räume ----------
+   Der Admin hat ein ECDH-Schlüsselpaar. Der öffentliche Teil liegt in /adminPub, der private Teil
+   liegt mit dem Admin-Passwort verschlüsselt in /adminKey (nur für Admins lesbar).
+   Jedes Raum-Mitglied hinterlegt den Raumschlüssel für den Admin verschlüsselt in meta/adm. */
+const ECDH = { name: 'ECDH', namedCurve: 'P-256' };
+const kidOf = jwk => sha256(jwk.x + '.' + jwk.y).then(h => h.slice(0, 16));
+async function wrapForAdmin(ck) {
+  let pub; try { pub = (await FB.get(FB.ref(fb.db, 'adminPub'))).val(); } catch { return null; }
+  if (!pub || !pub.jwk) return null;
+  const apk = await crypto.subtle.importKey('jwk', pub.jwk, ECDH, false, []);
+  const eph = await crypto.subtle.generateKey(ECDH, true, ['deriveKey']);
+  const wk = await crypto.subtle.deriveKey({ name: 'ECDH', public: apk }, eph.privateKey, { name: 'AES-GCM', length: 256 }, false, ['encrypt']);
+  const raw = b64(new Uint8Array(await crypto.subtle.exportKey('raw', ck)));
+  const epk = await crypto.subtle.exportKey('jwk', eph.publicKey);
+  return { kid: pub.kid, epk: { kty: epk.kty, crv: epk.crv, x: epk.x, y: epk.y }, e: await sealWith(wk, { k: raw }) };
+}
+async function ensureAdm() {
+  if (!R.ck || !R.key) return;
+  try {
+    const pub = (await FB.get(FB.ref(fb.db, 'adminPub'))).val(); if (!pub) return;
+    const kid = (await FB.get(rref('meta/adm/kid'))).val();
+    if (kid !== pub.kid) { const w = await wrapForAdmin(R.ck); if (w) await FB.set(rref('meta/adm'), w); }
+  } catch {}
+}
+async function unwrapAdmin(adm) {
+  const priv = await adminPriv(); if (!priv || !adm || !adm.epk) return null;
+  try {
+    const epk = await crypto.subtle.importKey('jwk', adm.epk, ECDH, false, []);
+    const wk = await crypto.subtle.deriveKey({ name: 'ECDH', public: epk }, priv, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    return importAes(unb64((await openWith(wk, adm.e)).k));
+  } catch { return null; }
+}
+let admPrivKey = null;
+async function adminPriv() {
+  if (admPrivKey) return admPrivKey;
+  const j = store.get('admPriv', null); if (!j) return null;
+  try { admPrivKey = await crypto.subtle.importKey('jwk', j, ECDH, false, ['deriveKey']); } catch { admPrivKey = null; }
+  return admPrivKey;
+}
+// Nach erfolgreichem Admin-Login: Schlüsselpaar laden oder (beim allerersten Admin-Login) erzeugen
+async function ensureAdminKeys(u, pw) {
+  const kref = FB.ref(fb.db, 'adminKey');
+  const pass = async salt => {
+    const base = await crypto.subtle.importKey('raw', TE.encode('drohnenlage-adminkey|' + u.trim().toUpperCase() + '|' + pw), 'PBKDF2', false, ['deriveKey']);
+    return crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: unb64(salt), iterations: 250000 }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+  };
+  const cur = (await FB.get(kref)).val();
+  let jwk = null;
+  if (cur && cur.e) { try { jwk = await openWith(await pass(cur.salt), cur.e); } catch { jwk = null; } }
+  if (!jwk) {
+    if (cur && cur.e && !confirm('Der Admin-Schlüssel passt nicht zum Admin-Passwort (wurde das Passwort geändert?).\n\nNeuen Admin-Schlüssel erzeugen? Verschlüsselte Räume werden für den Admin erst wieder lesbar, wenn dort jemand beitritt.')) return;
+    const kp = await crypto.subtle.generateKey(ECDH, true, ['deriveKey']);
+    jwk = await crypto.subtle.exportKey('jwk', kp.privateKey);
+    const pj = await crypto.subtle.exportKey('jwk', kp.publicKey);
+    const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+    const pubJwk = { kty: pj.kty, crv: pj.crv, x: pj.x, y: pj.y };
+    await FB.update(FB.ref(fb.db), { adminKey: { salt, e: await sealWith(await pass(salt), jwk) }, adminPub: { jwk: pubJwk, kid: await kidOf(pubJwk) } });
+  }
+  store.set('admPriv', jwk); admPrivKey = null;
+}
 
 function fbInit() {
   if (fbReady) return fbReady;
@@ -623,13 +724,15 @@ function fbInit() {
   return fbReady;
 }
 const rref = p => FB.ref(fb.db, `rooms/${R.key}${p ? '/' + p : ''}`);
-function presence() {
+// Eigener Teilnehmer-Datensatz (Name, Einheit, letzte Position) – verschlüsselt
+const meSecret = () => ({ name: S.me.name, unit: S.me.unit || null, ...(S.me.last || {}) });
+async function presence() {
   const u = rref('users/' + fb.uid);
   FB.onDisconnect(u).update({ online: false, offlineAt: FB.serverTimestamp() });
-  FB.update(u, { name: S.me.name, unit: S.me.unit || null, online: true }).catch(() => {});
+  try { await FB.update(u, await pack({ online: true }, meSecret())); } catch {}
 }
-function sysChat(text) {
-  FB.push(rref('chat'), { text, sys: true, by: fb.uid, name: S.me.name, ts: FB.serverTimestamp() }).catch(() => {});
+async function sysChat(text) {
+  try { await FB.push(rref('chat'), await pack({ sys: true, by: fb.uid, ts: FB.serverTimestamp() }, { text, name: S.me.name })); } catch {}
 }
 
 async function fbJoin(req) {
@@ -638,130 +741,161 @@ async function fbJoin(req) {
   const room = (req.room || '').trim().replace(/\s+/g, ' ');
   if (!room) throw new Error('Bitte den Raumnamen eingeben.');
   const getMeta = async k => { try { return (await FB.get(FB.ref(fb.db, `rooms/${k}/meta`))).val(); } catch { return null; } };
-  let key = req.key || await roomKey(room, req.password), meta = null;
-  if (req.t === 'create') {
-    try {
-      await FB.update(FB.ref(fb.db), {
-        [`rooms/${key}/meta`]: { name: room, code: normRoom(room), owner: fb.uid, createdAt: FB.serverTimestamp() },
-      });
-      onMsg({ t: 'created', name: room });
-    } catch (e) {
-      if (!(await getMeta(key))) throw e;
-      onMsg({ t: 'error', msg: `Den Raum „${room}“ gibt es schon – du bist ihm beigetreten.` });
-    }
+  let key = null, ck = null, meta = null;
+  // 1) gespeicherter Schlüssel (Wiederbeitritt / Admin)
+  if (req.key) {
+    meta = await getMeta(req.key);
+    if (meta && meta.v === 2 && !req.ck) meta = null;
+    if (meta) { key = req.key; if (req.ck) ck = await importAes(unb64(req.ck)); }
   }
-  meta = await getMeta(key);
-  if (!meta && req.key && req.password) { key = await roomKey(room, req.password); meta = await getMeta(key); }
-  // Rückfall: alter Raum mit 6-stelligem Code
-  if (!meta && /^[A-Za-z0-9]{6}$/.test(room)) { const k = await legacyKey(room, req.password); meta = await getMeta(k); if (meta) key = k; }
+  // 2) verschlüsselter Raum (Standard)
+  if (!meta && req.password) {
+    const d = await deriveRoom(room, req.password);
+    if (req.t === 'create') {
+      try {
+        await FB.set(FB.ref(fb.db, `rooms/${d.key}/meta`), {
+          name: '🔒', code: 'e2e', v: 2, owner: fb.uid, createdAt: FB.serverTimestamp(), e: await sealWith(d.ck, { name: room }),
+        });
+        onMsg({ t: 'created', name: room });
+      } catch (e) {
+        if (!(await getMeta(d.key))) throw e;
+        onMsg({ t: 'error', msg: `Den Raum „${room}“ gibt es schon – du bist ihm beigetreten.` });
+      }
+    }
+    meta = await getMeta(d.key);
+    if (meta) { key = d.key; ck = d.ck; }
+  }
+  // 3) alte, unverschlüsselte Räume
+  if (!meta && req.password) { const k = await roomKey(room, req.password); meta = await getMeta(k); if (meta) key = k; }
+  if (!meta && req.password && /^[A-Za-z0-9]{6}$/.test(room)) { const k = await legacyKey(room, req.password); meta = await getMeta(k); if (meta) key = k; }
   if (!meta) {
     let kicked = false;
-    try { kicked = (await FB.get(FB.ref(fb.db, `rooms/${key}/kicked/${fb.uid}`))).exists(); } catch {}
+    try { kicked = (await FB.get(FB.ref(fb.db, `rooms/${req.key || (await deriveRoom(room, req.password || '')).key}/kicked/${fb.uid}`))).exists(); } catch {}
     throw new Error(kicked ? 'Du wurdest von einem Admin aus diesem Raum entfernt.' : 'Raum nicht gefunden oder Passwort falsch.');
   }
+  if (meta.v === 2 && !ck) throw new Error('Raum ist verschlüsselt – bitte mit Raumname und Passwort beitreten.');
+  let roomName = meta.name;
+  if (ck) { try { roomName = (await openWith(ck, meta.e)).name; } catch { throw new Error('Raum nicht gefunden oder Passwort falsch.'); } }
+
   R.unsub.forEach(f => f()); R.unsub = [];
-  R.key = key; R.joinedAt = Date.now() + S.skew;
+  const gen = ++R.gen;
+  R.key = key; R.ck = ck; R.joinedAt = Date.now() + S.skew;
+  R.ckB64 = ck ? b64(new Uint8Array(await crypto.subtle.exportKey('raw', ck))) : null;
   S.me.name = req.name;
+  // Raumschlüssel für den Admin hinterlegen (falls noch nicht oder für einen alten Admin-Schlüssel)
+  ensureAdm();
   let known = false;
   try { known = (await FB.get(rref('users/' + fb.uid))).exists(); } catch {}
-  presence();
+  await presence();
   if (!known) sysChat(`${req.name} ist beigetreten`);
 
-  onMsg({ t: 'joined', you: { id: fb.uid }, room: { code: req.room.trim(), name: meta.name, rings: [], pings: [], bearings: [], chat: [] }, users: [] });
+  onMsg({ t: 'joined', you: { id: fb.uid }, room: { code: roomName, name: roomName, enc: !!ck, rings: [], pings: [], bearings: [], chat: [] }, users: [] });
 
-  // Live-Abos
+  // Live-Abos. Entschlüsseln ist asynchron -> Ereignisse laufen nacheinander durch eine Warteschlange,
+  // damit z. B. "gelöscht" nie vor "angelegt" ankommt.
   const fresh = ts => ts > R.joinedAt - 1000;
-  const on = (fn, q, cb) => R.unsub.push(fn(q, cb));
-  const usr = s => { const v = s.val() || {}; return { id: s.key, name: v.name || '?', lat: v.lat ?? null, lng: v.lng ?? null, acc: v.acc ?? null, heading: v.heading ?? null, ts: v.ts || 0, online: !!v.online, offlineAt: v.offlineAt || 0, unit: v.unit || null }; };
-  const userEvt = s => { const u = usr(s); if (!u.online && now() - u.offlineAt > USER_GONE) return onMsg({ t: 'user:left', id: u.id }); onMsg({ t: 'user', user: u }); };
-  on(FB.onValue, FB.ref(fb.db, `rooms/${key}/kicked/${fb.uid}`), s => { if (s.exists()) forcedOut('Du wurdest von einem Admin aus dem Raum entfernt.'); });
+  const q = fn => s => { R.q = R.q.then(() => gen === R.gen ? fn(s) : null).catch(e => console.warn(e)); };
+  const on = (fn, ref, cb) => R.unsub.push(fn(ref, q(cb)));
+  const usr = async s => { const v = await unpack(s.val()); if (!v) return null; return { id: s.key, name: v.name || '?', lat: v.lat ?? null, lng: v.lng ?? null, acc: v.acc ?? null, heading: v.heading ?? null, ts: v.ts || 0, online: !!v.online, offlineAt: v.offlineAt || 0, unit: v.unit || null }; };
+  const userEvt = async s => { const u = await usr(s); if (!u) return; if (!u.online && now() - u.offlineAt > USER_GONE) return onMsg({ t: 'user:left', id: u.id }); onMsg({ t: 'user', user: u }); };
+  const normPing = async s => { const v = await unpack(s.val()); return v && v.kind ? { id: s.key, ...v, track: parseJSON(v.track, []) } : null; };
+  R.unsub.push(FB.onValue(FB.ref(fb.db, `rooms/${key}/kicked/${fb.uid}`), s => { if (s.exists()) forcedOut('Du wurdest von einem Admin aus dem Raum entfernt.'); }));
   R.unsub.push(FB.onValue(rref('meta'), s => { if (!s.exists()) forcedOut('Der Raum wurde von einem Admin gelöscht.'); },
     () => setTimeout(() => forcedOut('Der Raum wurde von einem Admin gelöscht oder du wurdest entfernt.'), 800)));
   on(FB.onChildAdded, rref('users'), userEvt);
   on(FB.onChildChanged, rref('users'), userEvt);
   on(FB.onChildRemoved, rref('users'), s => onMsg({ t: 'user:left', id: s.key }));
-  on(FB.onChildAdded, rref('pings'), s => { const p = normPing(s); if (now() - p.ts < PING_TTL) onMsg({ t: 'ping:add', ping: p, fresh: fresh(p.ts) }); });
-  on(FB.onChildChanged, rref('pings'), s => onMsg({ t: 'ping:upd', ping: normPing(s), fresh: true }));
+  on(FB.onChildAdded, rref('pings'), async s => { const p = await normPing(s); if (p && now() - p.ts < PING_TTL) onMsg({ t: 'ping:add', ping: p, fresh: fresh(p.ts) }); });
+  on(FB.onChildChanged, rref('pings'), async s => { const p = await normPing(s); if (p) onMsg({ t: 'ping:upd', ping: p, fresh: true }); });
   on(FB.onChildRemoved, rref('pings'), s => onMsg({ t: 'ping:del', id: s.key }));
-  const normTask = s => ({ ...s.val() });
-  on(FB.onChildAdded, rref('tasks'), s => { const t = normTask(s); if (now() - t.ts < TASK_TTL) onMsg({ t: 'task', uid: s.key, task: t, fresh: fresh(t.ts) }); });
-  on(FB.onChildChanged, rref('tasks'), s => onMsg({ t: 'task', uid: s.key, task: normTask(s), fresh: true }));
+  on(FB.onChildAdded, rref('tasks'), async s => { const t = await unpack(s.val()); if (t && t.lat != null && now() - t.ts < TASK_TTL) onMsg({ t: 'task', uid: s.key, task: t, fresh: fresh(t.ts) }); });
+  on(FB.onChildChanged, rref('tasks'), async s => { const t = await unpack(s.val()); if (t && t.lat != null) onMsg({ t: 'task', uid: s.key, task: t, fresh: true }); });
   on(FB.onChildRemoved, rref('tasks'), s => onMsg({ t: 'task:del', uid: s.key }));
-  on(FB.onChildAdded, rref('places'), s => onMsg({ t: 'place', place: { id: s.key, ...s.val() } }));
+  on(FB.onChildAdded, rref('places'), async s => { const p = await unpack(s.val()); if (p && p.lat != null) onMsg({ t: 'place', place: { id: s.key, ...p } }); });
   on(FB.onChildRemoved, rref('places'), s => onMsg({ t: 'place:del', id: s.key }));
-  on(FB.onChildAdded, rref('drawings'), s => { const d = parseJSON(s.val(), null); if (d && d.pts) onMsg({ t: 'drawing', drawing: { ...d, id: s.key } }); });
+  on(FB.onChildAdded, rref('drawings'), async s => { const d = await unpackStr(s.val()); if (d && d.pts) onMsg({ t: 'drawing', drawing: { ...d, id: s.key } }); });
   on(FB.onChildRemoved, rref('drawings'), s => onMsg({ t: 'drawing:del', id: s.key }));
-  on(FB.onChildAdded, rref('bearings'), s => { const b = { id: s.key, ...s.val() }; if (now() - b.ts < BEARING_TTL) onMsg({ t: 'bearing:add', bearing: b, fresh: fresh(b.ts) }); });
+  on(FB.onChildAdded, rref('bearings'), async s => { const v = await unpack(s.val()); const b = v && { id: s.key, ...v }; if (b && b.heading != null && now() - b.ts < BEARING_TTL) onMsg({ t: 'bearing:add', bearing: b, fresh: fresh(b.ts) }); });
   on(FB.onChildRemoved, rref('bearings'), s => onMsg({ t: 'bearing:del', id: s.key }));
-  on(FB.onChildAdded, FB.query(rref('chat'), FB.limitToLast(200)), s => { const m = { id: s.key, ...s.val() }; onMsg({ t: 'chat', msg: m, fresh: fresh(m.ts) }); });
+  on(FB.onChildAdded, FB.query(rref('chat'), FB.limitToLast(200)), async s => { const v = await unpack(s.val()); if (!v || v.text == null) return; const m = { id: s.key, ...v }; onMsg({ t: 'chat', msg: m, fresh: fresh(m.ts) }); });
   // Ringe: jede Ringgruppe ist ein eigener Eintrag, damit sich gleichzeitige Änderungen nicht überschreiben
-  const ringEvt = s => { const g = parseJSON(s.val(), null); if (g && g.radii) onMsg({ t: 'ring', ring: { ...g, id: s.key } }); };
+  const ringEvt = async s => { const g = await unpackStr(s.val()); if (g && g.radii) onMsg({ t: 'ring', ring: { ...g, id: s.key } }); };
   on(FB.onChildAdded, rref('ringGroups'), ringEvt);
   on(FB.onChildChanged, rref('ringGroups'), ringEvt);
   on(FB.onChildRemoved, rref('ringGroups'), s => onMsg({ t: 'ring:del', id: s.key }));
+  setTimeout(checkRetention, 4000);
 }
 
-// Abgelaufene Pings/Peilungen ausblenden; eigene (bzw. als Besitzer alle) auch aus der Datenbank löschen
+// Abgelaufene Pings/Peilungen nur auf der Karte ausblenden. Gelöscht wird ausschließlich über die
+// Löschfrist-Prüfung mit Bestätigung (siehe unten) – so geht nichts ungewollt verloren.
 setInterval(() => {
   if (!R.key) return;
-  for (const [col, map_, ttl, del] of [['pings', S.pings, PING_TTL, delPing], ['bearings', S.bearings, BEARING_TTL, delBearing]]) {
-    for (const x of [...map_.values()]) if (now() - x.ts > ttl) {
-      del(x.id);
-      FB.remove(rref(`${col}/${x.id}`)).catch(() => {});
-    }
+  for (const [map_, ttl, del] of [[S.pings, PING_TTL, delPing], [S.bearings, BEARING_TTL, delBearing]]) {
+    for (const x of [...map_.values()]) if (now() - x.ts > ttl) del(x.id);
   }
 }, 30e3);
 
 function send(m) {
   if (!fb || !R.key) return false;
+  const quiet = m.t === 'pos' || m.t === 'task:route';
+  doSend(m).catch(e => { if (!quiet) toast('⚠️ Nicht möglich: ' + (/permission/i.test(e.message) ? 'keine Berechtigung (abgemeldet oder Datenbank-Regeln nicht aktuell)' : e.message)); });
+  return true;
+}
+async function doSend(m) {
   const uid = fb.uid, name = S.me.name, ts = FB.serverTimestamp();
-  const fail = e => toast('⚠️ Nicht möglich: ' + (/permission/i.test(e.message) ? 'keine Berechtigung (abgemeldet oder Datenbank-Regeln nicht aktuell)' : e.message));
   switch (m.t) {
     case 'pos':
-      FB.update(rref('users/' + uid), { name, online: true, lat: m.lat, lng: m.lng, acc: m.acc ?? null, heading: m.heading ?? null, ts }).catch(() => {});
-      break;
+      S.me.last = { lat: m.lat, lng: m.lng, acc: m.acc ?? null, heading: m.heading ?? null };
+      return FB.update(rref('users/' + uid), await pack({ online: true, ts }, meSecret()));
+    case 'unit': return FB.update(rref('users/' + uid), await pack({}, meSecret()));
     case 'ping:add':
-      FB.push(rref('pings'), { lat: m.lat, lng: m.lng, kind: m.kind, note: m.note || '', seen: m.seen || null, by: uid, name, ts }).catch(fail);
+      await FB.push(rref('pings'), await pack({ by: uid, ts }, { lat: m.lat, lng: m.lng, kind: m.kind, note: m.note || '', seen: m.seen || null, name }));
       if (m.kind === 'drone') sysChat(`🛸 ${name} meldet eine Drohnensichtung${m.seen ? ' (' + fmtTime(m.seen) + ')' : ''}${m.note ? ': ' + m.note : ''}`);
       if (m.kind === 'pilot') sysChat(`🎮 ${name} meldet den Drohnenpiloten${m.seen ? ' (' + fmtTime(m.seen) + ')' : ''}${m.note ? ': ' + m.note : ''}`);
-      break;
+      return;
     case 'ping:move': {
-      const p = S.pings.get(m.id); if (!p) break;
+      const p = S.pings.get(m.id); if (!p) return;
       const track = [...p.track, { lat: p.lat, lng: p.lng, t: seenOf(p) }].slice(-40);
       const seenNow = Date.now() + S.skew;
-      FB.update(rref('pings/' + m.id), { lat: m.lat, lng: m.lng, seen: seenNow, ts, track: JSON.stringify(track), movedBy: uid }).catch(fail);
+      const upd = R.ck
+        ? { ts, movedBy: uid, e: await sealWith(R.ck, { lat: m.lat, lng: m.lng, kind: p.kind, note: p.note || '', seen: seenNow, name: p.name, track: JSON.stringify(track), movedName: name }) }
+        : { lat: m.lat, lng: m.lng, seen: seenNow, ts, track: JSON.stringify(track), movedBy: uid };
+      await FB.update(rref('pings/' + m.id), upd);
       if (ALERT_KINDS.includes(p.kind)) {
         const k = KINDS[p.kind];
         sysChat(`↗ ${k.emoji} ${k.label} bewegt (${name}): ${fmtDist(dist(p, m))} nach ${card(brg(p, m))}, ${fmtTime(seenNow)}`);
       }
-      break;
+      return;
     }
-    case 'task:set': {
-      FB.set(rref('tasks/' + m.uid), { ...m.task, by: uid, name, ts }).catch(fail);
+    case 'task:set':
+      await FB.set(rref('tasks/' + m.uid), await pack({ by: uid, ts }, { ...m.task, name }));
       sysChat(`🏁 ${name} schickt ${userName(m.uid)} zu: ${m.task.label || 'Ort auf der Karte'}`);
-      break;
+      return;
+    case 'task:route': {
+      if (!R.ck) return FB.update(rref('tasks/' + uid), { route: m.route, dist: m.dist, dur: m.dur, from: m.from });
+      const t = S.tasks.get(uid); if (!t) return;
+      const { id, by, ts: tts, movedBy, ...content } = t;
+      return FB.update(rref('tasks/' + uid), { e: await sealWith(R.ck, { ...content, route: m.route, dist: m.dist, dur: m.dur, from: m.from }) });
     }
-    case 'task:route': FB.update(rref('tasks/' + uid), { route: m.route, dist: m.dist, dur: m.dur, from: m.from }).catch(() => {}); break;
-    case 'task:del': FB.remove(rref('tasks/' + m.uid)).catch(fail); break;
-    case 'place:add': FB.push(rref('places'), { lat: m.lat, lng: m.lng, name: m.name, by: uid, byName: name, ts }).catch(fail); break;
-    case 'place:del': FB.remove(rref('places/' + m.id)).catch(fail); break;
-    case 'drawing:add': FB.push(rref('drawings'), JSON.stringify({ ...m.drawing, by: uid, byName: name, ts: Date.now() + S.skew })).catch(fail); break;
-    case 'drawing:del': FB.remove(rref('drawings/' + m.id)).catch(fail); break;
-    case 'sys': sysChat(m.text); break;
-    case 'ping:del': FB.remove(rref('pings/' + m.id)).catch(fail); break;
+    case 'task:del': return FB.remove(rref('tasks/' + m.uid));
+    case 'place:add': return FB.push(rref('places'), await pack({ by: uid, ts }, { lat: m.lat, lng: m.lng, name: m.name, byName: name }));
+    case 'place:del': return FB.remove(rref('places/' + m.id));
+    case 'drawing:add': return FB.push(rref('drawings'), await packStr({ ...m.drawing, by: uid, byName: name, ts: Date.now() + S.skew }));
+    case 'drawing:del': return FB.remove(rref('drawings/' + m.id));
+    case 'sys': return sysChat(m.text);
+    case 'ping:del': return FB.remove(rref('pings/' + m.id));
     case 'bearing:add':
-      FB.push(rref('bearings'), { lat: m.lat, lng: m.lng, heading: m.heading, elev: m.elev ?? null, note: m.note || '', by: uid, name, ts }).catch(fail);
+      await FB.push(rref('bearings'), await pack({ by: uid, ts }, { lat: m.lat, lng: m.lng, heading: m.heading, elev: m.elev ?? null, note: m.note || '', name }));
       sysChat(`🧭 ${name} peilt ${Math.round(m.heading)}°${m.note ? ': ' + m.note : ''}`);
-      break;
-    case 'bearing:del': FB.remove(rref('bearings/' + m.id)).catch(fail); break;
+      return;
+    case 'bearing:del': return FB.remove(rref('bearings/' + m.id));
     case 'pings:clear':
-      FB.update(rref(), { pings: null, bearings: null }).then(() => sysChat(`${name} hat alle Pings und Peilungen gelöscht`)).catch(fail);
-      break;
-    case 'chat': FB.push(rref('chat'), { text: m.text, by: uid, name, ts }).catch(fail); break;
-    case 'ring:add': { const { id, ...g } = m.ring; FB.set(rref('ringGroups/' + id), JSON.stringify(g)).catch(fail); break; }
-    case 'ring:del': FB.remove(rref('ringGroups/' + m.id)).catch(fail); break;
+      await FB.update(rref(), { pings: null, bearings: null });
+      return sysChat(`${name} hat alle Pings und Peilungen gelöscht`);
+    case 'chat': return FB.push(rref('chat'), await pack({ by: uid, ts }, { text: m.text, name }));
+    case 'ring:add': { const { id, ...g } = m.ring; return FB.set(rref('ringGroups/' + id), await packStr(g)); }
+    case 'ring:del': return FB.remove(rref('ringGroups/' + m.id));
   }
-  return true;
 }
 function forcedOut(msg) {
   if (!R.key) return;
@@ -824,8 +958,8 @@ function onJoined(m) {
   S.me.id = m.you.id;
   S.room = { code: m.room.code, name: m.room.name };
   // Rejoin bei Verbindungsabbruch ohne erneute Eingabe
-  joinReq = { ...joinReq, t: 'join', room: m.room.code, key: R.key };
-  store.set('session', { room: m.room.code, key: R.key, password: joinReq.password || '', name: joinReq.name });
+  joinReq = { ...joinReq, t: 'join', room: m.room.code, key: R.key, ck: R.ckB64 };
+  store.set('session', { room: m.room.code, key: R.key, ck: R.ckB64, password: joinReq.password || '', name: joinReq.name });
   history.replaceState(null, '', `?raum=${encodeURIComponent(m.room.name)}`);
 
   for (const l of Object.values(lyr)) if (l !== lyr.users) l.clearLayers();
@@ -842,7 +976,9 @@ function onJoined(m) {
   $('#chatList').innerHTML = ''; S.unread = 0; updateBadge();
   m.room.chat.forEach(c => addChat(c, false));
 
-  $('#roomName').textContent = m.room.name;
+  $('#roomName').textContent = (m.room.enc ? '🔒 ' : '') + m.room.name;
+  $('#roomName').title = m.room.enc ? 'Ende-zu-Ende-verschlüsselt' : 'Alter Raum – NICHT verschlüsselt';
+  if (!m.room.enc && firstJoin) setTimeout(() => toast('🔓 Dieser Raum ist noch unverschlüsselt (alter Raum). Für Ende-zu-Ende-Verschlüsselung bitte einen neuen Raum erstellen.', true), 2500);
   $('#menuTitle').textContent = m.room.name;
   if (S.me.unit) $('#mUnit').value = S.me.unit;
   else setTimeout(() => { openSheet('sheetMenu'); toast('Bitte wähle im Menü deine Einheit (MOT, Jammer-MOT, Fußstreife, Leitstelle).', true); }, 1200);
@@ -889,7 +1025,7 @@ $('#jGo').onclick = () => {
     $('#jRoomName').value = sRoom; $('#jPw').value = sess.password || '';
     // automatisch wieder beitreten
     S.me.name = sess.name;
-    joinReq = { t: 'join', room: sRoom, key: sess.key, password: sess.password, name: sess.name, clientId };
+    joinReq = { t: 'join', room: sRoom, key: sess.key, ck: sess.ck || null, password: sess.password, name: sess.name, clientId };
     autoJoin = true;
   }
 })();
@@ -1237,7 +1373,7 @@ $('#mUnit').innerHTML = '<option value="" disabled>– bitte wählen –</option
 $('#mUnit').value = S.me.unit || '';
 $('#mUnit').onchange = e => {
   S.me.unit = e.target.value; store.set('unit', S.me.unit); markUnit(S.me.unit);
-  if (fb && R.key) FB.update(rref('users/' + fb.uid), { unit: S.me.unit }).catch(() => {});
+  send({ t: 'unit' });
   selfKey = ''; renderSelf(); toast(`Einheit: ${UNITS[S.me.unit].long}`);
 };
 
@@ -1421,12 +1557,21 @@ setInterval(() => refreshUsers(false), 3000);
 // Admin = wer den Admin-Zugang kennt. Geprüft wird in der Datenbank (adminSecret, nicht lesbar).
 const adminHash = (u, p) => sha256('drohnenlage-admin|' + u.trim().toUpperCase() + '|' + p);
 S.admin = false;
-let admRooms = {};
+let admRooms = {}, admInfo = {};
 async function loadAdmin() {
   await fbInit();
   let snap;
   try { snap = await FB.get(FB.ref(fb.db, 'rooms')); } catch { S.admin = false; return false; }
   S.admin = true; admRooms = snap.val() || {};
+  admInfo = {};
+  for (const [key, r] of Object.entries(admRooms)) {
+    if (!r || !r.meta) continue;
+    if (r.meta.v !== 2) { admInfo[key] = { name: r.meta.name, enc: false }; continue; }
+    const ck = await unwrapAdmin(r.meta.adm);
+    let name = null;
+    if (ck) { try { name = (await openWith(ck, r.meta.e)).name; } catch {} }
+    admInfo[key] = { name: name || 'verschlüsselter Raum', enc: true, ck };
+  }
   return true;
 }
 function renderAdmin() {
@@ -1437,13 +1582,14 @@ function renderAdmin() {
     .map(([key, r]) => {
       const users = Object.values(r.users || {}), on = users.filter(u => u.online).length;
       const chat = Object.values(r.chat || {}), last = Math.max(r.meta.createdAt || 0, ...chat.map(c => c.ts || 0), ...users.map(u => u.ts || 0));
-      return { key, name: r.meta.name, on, total: users.length, last, kicked: Object.keys(r.kicked || {}).length, here: key === R.key };
+      const i = admInfo[key] || {};
+      return { key, name: i.name, enc: i.enc, locked: i.enc && !i.ck, on, total: users.length, last, kicked: Object.keys(r.kicked || {}).length, here: key === R.key };
     }).sort((a, b) => b.last - a.last);
   $('#admCount').textContent = `${list.length} Räume`;
-  $('#admList').innerHTML = list.map(r => `<div class="list-item"><div class="grow"><b>${esc(r.name)}</b>${r.here ? ' <span class="muted tiny">(du bist hier)</span>' : ''}
-      <div class="muted tiny">${r.on} online · ${r.total} Teilnehmer · zuletzt aktiv ${r.last ? ago(r.last) : '–'}${r.kicked ? ` · ${r.kicked} gesperrt` : ''}</div></div>
+  $('#admList').innerHTML = list.map(r => `<div class="list-item"><div class="grow"><b>${r.enc ? '🔒 ' : '🔓 '}${esc(r.name)}</b>${r.here ? ' <span class="muted tiny">(du bist hier)</span>' : ''}
+      <div class="muted tiny">${r.on} online · ${r.total} Teilnehmer · zuletzt aktiv ${r.last ? ago(r.last) : '–'}${r.kicked ? ` · ${r.kicked} gesperrt` : ''}${r.enc ? '' : ' · <b>unverschlüsselt</b>'}${r.locked ? ' · Schlüssel für Admin noch nicht hinterlegt' : ''}</div></div>
       ${r.kicked ? `<button class="x" data-act="adm-unban" data-id="${r.key}" title="Sperren aufheben">♻️</button>` : ''}
-      ${r.here ? '' : `<button class="x" data-act="adm-join" data-id="${r.key}" title="Beitreten">➜</button>`}
+      ${r.here || r.locked ? '' : `<button class="x" data-act="adm-join" data-id="${r.key}" title="Beitreten">➜</button>`}
       <button class="x" data-act="adm-del" data-id="${r.key}" title="Raum löschen">🗑</button></div>`).join('') || '<p class="muted">Keine Räume vorhanden.</p>';
 }
 async function openAdmin() {
@@ -1459,27 +1605,33 @@ $('#admGo').onclick = async () => {
   try { await fbInit(); await FB.set(FB.ref(fb.db, 'admins/' + fb.uid), await adminHash(u, pw)); }
   catch { return toast('⚠️ Admin-Zugang falsch.', true); }
   $('#admPw').value = '';
+  $('#admList').innerHTML = '<p class="muted">Schlüssel werden geladen…</p>';
+  try { await ensureAdminKeys(u, pw); } catch (e) { toast('⚠️ Admin-Schlüssel: ' + e.message, true); }
+  ensureAdm();
   await loadAdmin(); renderAdmin(); refreshUsers(true);
   toast(S.admin ? '🛡 Als Admin angemeldet' : '⚠️ Admin-Zugang falsch.', !S.admin);
 };
 $('#admLogout').onclick = async () => {
   try { await FB.remove(FB.ref(fb.db, 'admins/' + fb.uid)); } catch {}
+  store.set('admPriv', null); admPrivKey = null;
   S.admin = false; renderAdmin(); refreshUsers(true); toast('Admin abgemeldet');
 };
 $('#admRefresh').onclick = async () => { await loadAdmin(); renderAdmin(); };
-function adminJoin(key) {
-  const r = admRooms[key]; if (!r) return;
+async function adminJoin(key) {
+  const r = admRooms[key], i = admInfo[key]; if (!r || !i) return;
+  if (i.enc && !i.ck) return toast('🔒 Für diesen Raum ist noch kein Admin-Schlüssel hinterlegt. Das passiert automatisch, sobald ein Mitglied den Raum öffnet.', true);
+  const ck = i.ck ? b64(new Uint8Array(await crypto.subtle.exportKey('raw', i.ck))) : null;
   const name = S.me.name || $('#jName').value.trim() || store.get('name', '') || 'Admin';
   const unit = S.me.unit || $('#jUnit .unit-btn.sel')?.dataset.unit || store.get('unit', null) || 'leit';
   S.me.name = name; S.me.unit = unit; store.set('name', name); store.set('unit', unit);
   closeSheets();
-  const go = () => { joinReq = { t: 'join', room: r.meta.name, key, password: '', name, clientId }; doJoin(joinReq, true); };
+  const go = () => { joinReq = { t: 'join', room: i.name, key, ck, password: '', name, clientId }; doJoin(joinReq, true); };
   if (R.key) leaveRoom().finally(go); else go();
 }
 async function adminDelete(key) {
-  const r = admRooms[key]; if (!r) return;
-  if (!confirm(`Raum „${r.meta.name}“ mit allen Pings, Chat und Teilnehmern endgültig löschen?`)) return;
-  try { await FB.remove(FB.ref(fb.db, 'rooms/' + key)); toast(`🗑 Raum „${r.meta.name}“ gelöscht`); }
+  const i = admInfo[key]; if (!i) return;
+  if (!confirm(`Raum „${i.name}“ mit allen Pings, Chat und Teilnehmern endgültig löschen?\n\nTipp: Vorher im Raum die E-Akte erstellen.`)) return;
+  try { await FB.remove(FB.ref(fb.db, 'rooms/' + key)); toast(`🗑 Raum „${i.name}“ gelöscht`); }
   catch (e) { toast('⚠️ Löschen nicht möglich: ' + e.message, true); }
   await loadAdmin(); renderAdmin();
 }
@@ -1491,12 +1643,198 @@ async function kickUser(uid) {
   const n = userName(uid);
   if (!S.admin || !R.key || !confirm(`${n} aus dem Raum entfernen? Das Gerät kann dem Raum danach nicht mehr beitreten.`)) return;
   try {
-    await FB.update(rref(), { [`kicked/${uid}`]: { ts: FB.serverTimestamp(), name: n, by: S.me.name }, [`users/${uid}`]: null, [`tasks/${uid}`]: null });
+    await FB.update(rref(), { [`kicked/${uid}`]: await pack({ ts: FB.serverTimestamp() }, { name: n, by: S.me.name }), [`users/${uid}`]: null, [`tasks/${uid}`]: null });
     sysChat(`🛡 ${S.me.name} hat ${n} aus dem Raum entfernt`);
   } catch (e) { toast('⚠️ Entfernen nicht möglich: ' + e.message, true); }
 }
 // Beim Start prüfen, ob dieses Gerät Admin ist (still, ohne Meldung)
 setTimeout(() => { if (configured) loadAdmin().then(() => refreshUsers(true)).catch(() => {}); }, 2500);
+
+/* ================= E-Akte & Löschfrist ================= */
+const fmtDT = ts => ts ? new Date(ts).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '–';
+const fmtLL = p => p && p.lat != null ? `${(+p.lat).toFixed(5)}, ${(+p.lng).toFixed(5)}` : '–';
+// Ganzen Raum laden und auf diesem Gerät entschlüsseln
+async function loadAll() {
+  const v = (await FB.get(rref())).val() || {};
+  const out = { meta: v.meta || {}, keep: v.keep || {}, users: [], pings: [], bearings: [], tasks: [], places: [], drawings: [], chat: [], rings: [] };
+  for (const col of ['users', 'pings', 'bearings', 'tasks', 'places', 'chat'])
+    for (const [id, x] of Object.entries(v[col] || {})) { const d = await unpack(x); if (d) out[col].push({ id, ...d }); }
+  for (const [col, src] of [['drawings', 'drawings'], ['rings', 'ringGroups']])
+    for (const [id, x] of Object.entries(v[src] || {})) { const d = await unpackStr(x); if (d) out[col].push({ id, ...d }); }
+  out.pings.forEach(p => { p.track = parseJSON(p.track, []); });
+  out.chat.sort((a, b) => a.ts - b.ts);
+  return out;
+}
+
+/* ---------- E-Akte ---------- */
+S.akteDone = false;
+function openAkte() {
+  if (!R.key) return toast('Bitte zuerst einem Raum beitreten.');
+  $('#akteBy').value ||= S.me.name || '';
+  openSheet('sheetAkte');
+}
+async function buildAkte() {
+  const a = await loadAll();
+  const opt = { nr: $('#akteNr').value.trim(), by: $('#akteBy').value.trim() || S.me.name, note: $('#akteNote').value.trim(), chat: $('#akteChat').checked, tracks: $('#akteTracks').checked };
+  const roomName = S.room.name, created = now();
+  const ts = [a.meta.createdAt, ...a.chat.map(c => c.ts), ...a.pings.map(p => p.ts), ...a.bearings.map(b => b.ts)].filter(Boolean);
+  const from = Math.min(...ts), to = Math.max(...ts);
+  const firstSeen = p => (p.track && p.track[0] && p.track[0].t) || p.seen || p.ts;
+  const pings = [...a.pings].sort((x, y) => firstSeen(x) - firstSeen(y));
+  const cnt = k => pings.filter(p => p.kind === k).length;
+  const people = new Map();
+  for (const u of a.users) people.set(u.name, { name: u.name, unit: u.unit, last: u, online: u.online });
+  for (const c of a.chat) if (c.name && !people.has(c.name)) people.set(c.name, { name: c.name });
+  const unitTxt = u => UNITS[u] ? `${UNITS[u].emoji} ${UNITS[u].long}` : '–';
+  const T = (head, rows) => rows.length ? `<table><thead><tr>${head.map(h => `<th>${h}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</tbody></table>` : '<p class="none">Keine Einträge.</p>';
+  const body = `
+<header><div><div class="kicker">Einsatzdokumentation · Drohnenabwehr</div><h1>E-Akte: ${esc(roomName)}</h1></div>
+<table class="kv">
+<tr><th>Einsatz-Nr. / Aktenzeichen</th><td>${esc(opt.nr) || '–'}</td></tr>
+<tr><th>Einsatzzeitraum</th><td>${fmtDT(from)} – ${fmtDT(to)}</td></tr>
+<tr><th>Erstellt</th><td>${fmtDT(created)} von ${esc(opt.by)}</td></tr>
+<tr><th>Übertragung</th><td>${R.ck ? 'Ende-zu-Ende-verschlüsselt (AES-256-GCM)' : 'Unverschlüsselter Raum (alt)'}</td></tr>
+</table></header>
+${opt.note ? `<h2>Abschlussvermerk</h2><p class="note">${esc(opt.note).replace(/\n/g, '<br>')}</p>` : ''}
+<h2>Übersicht</h2>
+<div class="stats"><div><b>${people.size}</b>Beteiligte</div><div><b>${cnt('drone')}</b>Drohnen</div><div><b>${cnt('pilot')}</b>Piloten</div><div><b>${cnt('suspect')}</b>Verdachte</div><div><b>${a.bearings.length}</b>Peilungen</div><div><b>${a.tasks.length}</b>Aufträge</div><div><b>${a.chat.filter(c => !c.sys).length}</b>Chat</div></div>
+<h2>Beteiligte Kräfte</h2>
+${T(['Name', 'Einheit', 'Letzte Position', 'Zuletzt'], [...people.values()].map(p => [esc(p.name), unitTxt(p.unit), fmtLL(p.last), p.last ? (p.online ? 'online' : fmtDT(p.last.offlineAt || p.last.ts)) : 'nur im Protokoll']))}
+<h2>Lagemeldungen (Pings)</h2>
+${T(['Zeit', 'Art', 'Position', 'Bemerkung', 'Gemeldet von', opt.tracks ? 'Bewegung' : ''].filter(Boolean), pings.map(p => {
+    const k = KINDS[p.kind] || { emoji: '', label: p.kind };
+    const tr = opt.tracks && p.track.length ? p.track.map(t => `${fmtTime(t.t)}: ${fmtLL(t)}`).join('<br>') + `<br><b>${fmtTime(seenOf(p))}: ${fmtLL(p)}</b>` : opt.tracks ? '–' : null;
+    return [fmtDT(firstSeen(p)), `${k.emoji} ${esc(k.label)}`, fmtLL(p), esc(p.note) || '–', esc(p.name), tr].filter(x => x !== null);
+  }))}
+<h2>Peilungen</h2>
+${T(['Zeit', 'Standort', 'Richtung', 'Neigung', 'Bemerkung', 'Von'], [...a.bearings].sort((x, y) => x.ts - y.ts).map(b => [fmtDT(b.ts), fmtLL(b), fmtH(b.heading), b.elev != null ? Math.round(b.elev) + '°' : '–', esc(b.note) || '–', esc(b.name)]))}
+<h2>Aufträge</h2>
+${T(['Zeit', 'Ziel', 'Position', 'Entfernung', 'Vergeben von'], a.tasks.map(t => [fmtDT(t.ts), esc(t.label) || 'Ort auf der Karte', fmtLL(t), t.dist != null ? fmtDist(t.dist) : '–', esc(t.name)]))}
+<h2>Orte</h2>
+${T(['Name', 'Position', 'Angelegt von'], a.places.map(p => [esc(p.name), fmtLL(p), esc(p.byName)]))}
+<h2>Kartenelemente</h2>
+<p>${a.drawings.length} Zeichnung(en), ${a.rings.length} Entfernungsring-Gruppe(n).</p>
+${a.rings.length ? T(['Mittelpunkt', 'Ringe'], a.rings.map(g => [g.center && g.center.mode === 'drone' ? 'an letzter Drohne' : fmtLL(g.center), (g.radii || []).map(r => fmtDist(r)).join(', ')])) : ''}
+${opt.chat ? `<h2>Chronologisches Protokoll</h2>
+${T(['Zeit', 'Von', 'Eintrag'], a.chat.map(c => [fmtDT(c.ts), c.sys ? '<i>System</i>' : esc(c.name), (c.sys ? '<i>' : '') + esc(c.text) + (c.sys ? '</i>' : '')]))}` : ''}`;
+  const sum = await sha256(body);
+  const html = `<!DOCTYPE html><html lang="de"><head><meta charset="utf-8"><title>E-Akte ${esc(roomName)} ${new Date(created).toISOString().slice(0, 10)}</title>
+<style>
+*{box-sizing:border-box}body{font:11pt/1.4 system-ui,-apple-system,Segoe UI,Roboto,Arial,sans-serif;color:#111;margin:0 auto;max-width:1000px;padding:24px}
+header{border-bottom:3px solid #111;padding-bottom:12px;margin-bottom:8px}.kicker{font-size:9pt;letter-spacing:.12em;text-transform:uppercase;color:#555}
+h1{margin:4px 0 12px;font-size:20pt}h2{font-size:13pt;margin:22px 0 6px;padding-bottom:3px;border-bottom:1px solid #999;page-break-after:avoid}
+table{width:100%;border-collapse:collapse;font-size:9.5pt}th,td{border:1px solid #bbb;padding:4px 6px;text-align:left;vertical-align:top}th{background:#eee}
+tr{page-break-inside:avoid}.kv{width:auto}.kv th{background:none;border:none;padding:2px 16px 2px 0;font-weight:600}.kv td{border:none;padding:2px 0}
+.stats{display:flex;flex-wrap:wrap;gap:8px}.stats div{border:1px solid #bbb;border-radius:6px;padding:6px 12px;font-size:9pt;color:#444;min-width:90px}.stats b{display:block;font-size:16pt;color:#111}
+.note{border-left:4px solid #111;padding:6px 12px;background:#f4f4f4}.none{color:#777;font-style:italic}
+footer{margin-top:28px;border-top:1px solid #999;padding-top:8px;font-size:8.5pt;color:#555}
+.bar{position:sticky;top:0;background:#111;color:#fff;padding:10px 14px;margin:-24px -24px 16px;display:flex;gap:10px;align-items:center}
+.bar button{font:inherit;padding:6px 14px;border-radius:6px;border:0;cursor:pointer}
+@media print{.bar{display:none}body{padding:0;max-width:none}@page{margin:14mm;size:A4}}
+</style></head><body>
+<div class="bar"><b style="flex:1">E-Akte – Vorschau</b><button onclick="print()">🖨 Drucken / als PDF speichern</button></div>
+${body}
+<footer>Erstellt mit der App „Drohnenlage“ am ${fmtDT(created)}. Zeitangaben in Ortszeit des erstellenden Geräts.<br>
+Prüfsumme (SHA-256 des Inhalts): <code>${sum}</code></footer></body></html>`;
+  return { html, file: `E-Akte_${roomName.replace(/[^\wäöüÄÖÜß-]+/g, '_')}_${new Date(created).toISOString().slice(0, 16).replace(/[:T]/g, '-')}.html` };
+}
+async function akteDone() {
+  if (!S.akteDone) sysChat(`📄 ${S.me.name} hat die E-Akte erstellt`);
+  S.akteDone = true;
+}
+$('#aktePrint').onclick = async () => {
+  const w = window.open('', '_blank'); // sofort öffnen, sonst blockiert der Browser das Fenster
+  if (w) w.document.write('<p style="font:16px system-ui;padding:20px">E-Akte wird erstellt…</p>');
+  try {
+    const { html } = await buildAkte();
+    if (w) { w.document.open(); w.document.write(html); w.document.close(); setTimeout(() => { try { w.focus(); w.print(); } catch {} }, 400); }
+    else {
+      const f = document.createElement('iframe'); f.style.cssText = 'position:fixed;width:0;height:0;border:0;right:0;bottom:0';
+      document.body.appendChild(f); f.contentDocument.open(); f.contentDocument.write(html); f.contentDocument.close();
+      setTimeout(() => { f.contentWindow.print(); setTimeout(() => f.remove(), 60e3); }, 400);
+    }
+    akteDone();
+  } catch (e) { if (w) w.close(); toast('⚠️ E-Akte nicht möglich: ' + e.message, true); }
+};
+$('#akteSave').onclick = async () => {
+  try {
+    const { html, file } = await buildAkte();
+    const url = URL.createObjectURL(new Blob([html], { type: 'text/html' }));
+    const a = document.createElement('a'); a.href = url; a.download = file; document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60e3);
+    toast('💾 E-Akte gespeichert: ' + file); akteDone();
+  } catch (e) { toast('⚠️ E-Akte nicht möglich: ' + e.message, true); }
+};
+$('#mAkte').onclick = openAkte;
+
+/* ---------- 24-Stunden-Löschfrist (nur mit Bestätigung) ---------- */
+const RCOLS = { chat: '💬 Chat & Protokoll', pings: '📍 Pings / Sichtungen', bearings: '🧭 Peilungen', tasks: '🏁 Aufträge', drawings: '✏️ Zeichnungen', users: '👤 Standorte abgemeldeter Teilnehmer' };
+let retCand = [];
+function retDesc(col, x) {
+  switch (col) {
+    case 'chat': return `${x.sys ? '' : esc(x.name) + ': '}${esc(String(x.text).slice(0, 90))}`;
+    case 'pings': { const k = KINDS[x.kind] || { emoji: '', label: x.kind }; return `${k.emoji} ${esc(k.label)} von ${esc(x.name)}${x.note ? ' – ' + esc(x.note) : ''}`; }
+    case 'bearings': return `${fmtH(x.heading)} von ${esc(x.name)}${x.note ? ' – ' + esc(x.note) : ''}`;
+    case 'tasks': return `${esc(x.label || 'Ort auf der Karte')} (an ${esc(userName(x.id))}, von ${esc(x.name)})`;
+    case 'drawings': return `Zeichnung von ${esc(x.byName || '?')}`;
+    case 'users': return `${esc(x.name)} – letzte Position ${fmtLL(x)}`;
+  }
+  return '';
+}
+async function findOld() {
+  const a = await loadAll(), lim = now() - RETAIN, kept = (c, id) => a.keep[c] && a.keep[c][id];
+  const list = [];
+  for (const col of ['chat', 'pings', 'bearings', 'tasks', 'drawings'])
+    for (const x of a[col]) if (x.ts && x.ts < lim && !kept(col, x.id)) list.push({ col, id: x.id, ts: x.ts, x });
+  for (const u of a.users) if (!u.online && u.offlineAt && u.offlineAt < lim && u.id !== fb.uid && !kept('users', u.id)) list.push({ col: 'users', id: u.id, ts: u.offlineAt, x: u });
+  return list.sort((p, q) => p.ts - q.ts);
+}
+async function checkRetention() {
+  if (!R.key) return;
+  ensureAdm();
+  try { retCand = await findOld(); } catch { return; }
+  const snooze = +sessionStorage.getItem('retSnooze') || 0;
+  $('#retBar').classList.toggle('hidden', !retCand.length || Date.now() < snooze);
+  $('#retBarText').textContent = `Löschfrist: ${retCand.length} Einträge älter als 24 h`;
+}
+setInterval(checkRetention, 10 * 60e3);
+async function openRetention() {
+  openSheet('sheetRet');
+  $('#retList').innerHTML = '<p class="muted">Prüfe…</p>';
+  try { retCand = await findOld(); } catch (e) { $('#retList').innerHTML = `<p class="muted">Fehler: ${esc(e.message)}</p>`; return; }
+  const groups = Object.keys(RCOLS).map(col => [col, retCand.filter(c => c.col === col)]).filter(([, l]) => l.length);
+  $('#retList').innerHTML = groups.map(([col, l]) => `<details class="ret-group" open><summary><label><input type="checkbox" class="ret-all" data-col="${col}" checked> ${RCOLS[col]} <span class="muted">(${l.length})</span></label></summary>
+    ${l.map(c => `<label class="ret-item"><input type="checkbox" class="ret-cb" data-col="${col}" data-id="${esc(c.id)}" checked><span><span class="muted tiny">${fmtDT(c.ts)}</span><br>${retDesc(col, { ...c.x, id: c.id })}</span></label>`).join('')}</details>`).join('')
+    || '<p class="muted">✅ Keine Einträge älter als 24 h – nichts zu löschen.</p>';
+  $$('#retList .ret-all').forEach(cb => cb.onchange = () => $$(`#retList .ret-cb[data-col="${cb.dataset.col}"]`).forEach(x => { x.checked = cb.checked; }) || updRetCount());
+  $$('#retList .ret-cb').forEach(cb => cb.onchange = updRetCount);
+  updRetCount();
+}
+function updRetCount() {
+  const all = $$('#retList .ret-cb'), sel = all.filter(c => c.checked).length;
+  $('#retDel').textContent = `🗑 ${sel} ausgewählte endgültig löschen`;
+  $('#retDel').disabled = !all.length;
+  $('#retSum').textContent = all.length ? `${sel} löschen · ${all.length - sel} aufbewahren` : '';
+}
+$('#retDel').onclick = async () => {
+  const all = $$('#retList .ret-cb'), del = all.filter(c => c.checked), keep = all.filter(c => !c.checked);
+  if (!all.length) return;
+  if (!S.akteDone && !confirm('Für diesen Einsatz wurde auf diesem Gerät noch keine E-Akte erstellt.\n\nTrotzdem fortfahren?')) return;
+  if (!confirm(`${del.length} Einträge ENDGÜLTIG löschen?\n${keep.length} abgewählte Einträge werden aufbewahrt und nicht erneut vorgeschlagen.\n\nDas Löschen kann nicht rückgängig gemacht werden.`)) return;
+  const upd = {};
+  for (const c of del) { upd[`${c.dataset.col}/${c.dataset.id}`] = null; upd[`keep/${c.dataset.col}/${c.dataset.id}`] = null; }
+  for (const c of keep) upd[`keep/${c.dataset.col}/${c.dataset.id}`] = true;
+  try {
+    await FB.update(rref(), upd);
+    sysChat(`🗑 ${S.me.name} hat die Löschfrist bestätigt: ${del.length} Einträge (älter als 24 h) gelöscht${keep.length ? `, ${keep.length} aufbewahrt` : ''}`);
+    toast(`🗑 ${del.length} Einträge gelöscht${keep.length ? `, ${keep.length} aufbewahrt` : ''}`);
+    closeSheets(); checkRetention();
+  } catch (e) { toast('⚠️ Löschen nicht möglich: ' + (/permission/i.test(e.message) ? 'keine Berechtigung (Datenbank-Regeln aktualisieren?)' : e.message), true); }
+};
+$('#retAkte').onclick = () => { closeSheets(); openAkte(); };
+$('#retLater').onclick = () => { sessionStorage.setItem('retSnooze', Date.now() + 3600e3); $('#retBar').classList.add('hidden'); closeSheets(); toast('Erinnerung in 1 Stunde'); };
+$('#retBar').onclick = openRetention;
+$('#mRet').onclick = openRetention;
 
 /* ---------- Menü ---------- */
 $('#menuBtn').onclick = () => openSheet('sheetMenu');

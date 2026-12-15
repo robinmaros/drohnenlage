@@ -35,6 +35,8 @@
   <div class="row"><button id="taskNavi">🧭 Navi</button><button id="taskShow">🗺 Route</button><button id="taskDone">✓ Erledigt</button></div>
 </div>
 
+<button id="retBar" class="hidden">🗑 <span id="retBarText"></span> – prüfen</button>
+
 <div id="banner" class="hidden"><span id="bannerText"></span><button id="bannerClose">✕</button></div>
 
 <!-- Kompass -->
@@ -230,6 +232,33 @@
   </div>
 </section>
 
+<section id="sheetAkte" class="sheet tall">
+  <header><h2>📄 E-Akte erstellen</h2><button class="close">✕</button></header>
+  <p class="muted small">Fasst den ganzen Einsatz zusammen: Beteiligte, Sichtungen mit Bewegungsverlauf, Peilungen, Aufträge, Orte und das komplette Protokoll. Die E-Akte wird <b>nur auf diesem Gerät</b> entschlüsselt und erzeugt – nichts wird hochgeladen.</p>
+  <div class="col">
+    <label>Einsatz-Nr. / Aktenzeichen<input id="akteNr" maxlength="60" placeholder="optional"></label>
+    <label>Verfasser<input id="akteBy" maxlength="60"></label>
+    <label>Abschlussvermerk<textarea id="akteNote" rows="3" maxlength="2000" placeholder="z. B. Lage beendet, Drohne gelandet, Pilot angetroffen …"></textarea></label>
+    <label class="check"><input id="akteChat" type="checkbox" checked> Chat &amp; Protokoll aufnehmen</label>
+    <label class="check"><input id="akteTracks" type="checkbox" checked> Bewegungsverlauf der Sichtungen aufnehmen</label>
+    <button id="aktePrint" class="primary">🖨 Als PDF speichern / drucken</button>
+    <button id="akteSave" class="secondary">💾 Als Datei speichern (.html)</button>
+  </div>
+  <p class="muted tiny">PDF: im Druckdialog „Als PDF speichern“ wählen. Die Datei danach dienstlich ablegen und vom Gerät löschen.</p>
+</section>
+
+<section id="sheetRet" class="sheet tall">
+  <header><h2>🗑 Löschfrist 24 h</h2><button class="close">✕</button></header>
+  <p class="muted small">Diese Einträge sind älter als 24 Stunden. <b>Es wird nichts automatisch gelöscht.</b> Prüfe die Liste: Abgewählte Einträge werden aufbewahrt und nicht erneut vorgeschlagen. Orte und Entfernungsringe sind ausgenommen.</p>
+  <div id="retList"></div>
+  <div class="col">
+    <div id="retSum" class="muted small"></div>
+    <button id="retAkte" class="secondary">📄 Zuerst E-Akte erstellen</button>
+    <button id="retDel" class="primary danger">🗑 Ausgewählte endgültig löschen</button>
+    <button id="retLater" class="secondary">Später erinnern</button>
+  </div>
+</section>
+
 <section id="sheetMenu" class="sheet">
   <header><h2 id="menuTitle">Raum</h2><button class="close">✕</button></header>
   <div class="room-info">
@@ -244,6 +273,8 @@
     <label class="check"><input id="mRoutes" type="checkbox" checked> Routen der anderen anzeigen</label>
     <label class="check"><input id="mTrails" type="checkbox"> Wegspur der anderen (letzte 30 Min.)</label>
     <label class="check"><input id="mSound" type="checkbox" checked> Ton &amp; Vibration bei Drohnensichtung</label>
+    <button id="mAkte" class="secondary">📄 E-Akte / Einsatzabschluss</button>
+    <button id="mRet" class="secondary">🗑 Löschfrist prüfen (älter als 24 h)</button>
     <button id="mClear" class="secondary danger-text">🗑 Alle Pings &amp; Peilungen löschen</button>
     <button id="mLeave" class="secondary danger-text">Raum verlassen</button>
     <button id="mLogout" class="secondary danger-text">Abmelden (Gerät sperren)</button>

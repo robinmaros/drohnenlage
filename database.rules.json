@@ -22,6 +22,10 @@
         ".validate": "root.child('adminSecret').exists() && newData.val() === root.child('adminSecret').val()"
       }
     },
+    // Öffentlicher Admin-Schlüssel (Mitglieder hinterlegen damit den Raumschlüssel für den Admin)
+    // und der mit dem Admin-Passwort verschlüsselte private Admin-Schlüssel. Beides erzeugt die App selbst.
+    "adminPub": { ".read": "(auth != null && root.child('members').child(auth.uid).exists() && root.child('members').child(auth.uid).val() === root.child('appSecret').val()) || (auth != null && root.child('admins').child(auth.uid).exists() && root.child('admins').child(auth.uid).val() === root.child('adminSecret').val())", ".write": "(auth != null && root.child('admins').child(auth.uid).exists() && root.child('admins').child(auth.uid).val() === root.child('adminSecret').val())" },
+    "adminKey": { ".read": "(auth != null && root.child('admins').child(auth.uid).exists() && root.child('admins').child(auth.uid).val() === root.child('adminSecret').val())", ".write": "(auth != null && root.child('admins').child(auth.uid).exists() && root.child('admins').child(auth.uid).val() === root.child('adminSecret').val())" },
     "gate": { ".read": "(auth != null && root.child('members').child(auth.uid).exists() && root.child('members').child(auth.uid).val() === root.child('appSecret').val())" },
     // Die Raumliste ist nicht lesbar. Einen Raum findet nur, wer Raumname UND Passwort kennt (oder ein Admin),
     // denn der Speicherort ($key) ist ein SHA-256-Hash aus beiden.
@@ -33,18 +37,24 @@
         ".read": "((auth != null && root.child('members').child(auth.uid).exists() && root.child('members').child(auth.uid).val() === root.child('appSecret').val()) && !root.child('rooms').child($key).child('kicked').child(auth.uid).exists()) && data.child('meta').exists()",
         "meta": {
           ".write": "((auth != null && root.child('members').child(auth.uid).exists() && root.child('members').child(auth.uid).val() === root.child('appSecret').val()) && !root.child('rooms').child($key).child('kicked').child(auth.uid).exists()) && !data.exists() && newData.child('owner').val() === auth.uid",
-          ".validate": "newData.hasChildren(['name', 'code', 'owner', 'createdAt']) && newData.child('name').isString() && newData.child('name').val().length <= 40"
+          ".validate": "newData.hasChildren(['name', 'code', 'owner', 'createdAt']) && newData.child('name').isString() && newData.child('name').val().length <= 40 && (!newData.child('e').exists() || (newData.child('e').isString() && newData.child('e').val().length <= 1000))",
+          // Raumschlüssel, verschlüsselt für den Admin (jedes Mitglied darf ihn hinterlegen/erneuern)
+          "adm": {
+            ".write": "((auth != null && root.child('members').child(auth.uid).exists() && root.child('members').child(auth.uid).val() === root.child('appSecret').val()) && !root.child('rooms').child($key).child('kicked').child(auth.uid).exists()) && root.child('rooms').child($key).child('meta').exists()",
+            ".validate": "newData.hasChildren(['kid', 'epk', 'e']) && newData.child('e').isString() && newData.child('e').val().length <= 1000"
+          }
         },
         "ringGroups": {
           "$id": {
             ".write": "((auth != null && root.child('members').child(auth.uid).exists() && root.child('members').child(auth.uid).val() === root.child('appSecret').val()) && !root.child('rooms').child($key).child('kicked').child(auth.uid).exists()) && root.child('rooms').child($key).child('meta').exists()",
-            ".validate": "newData.isString() && newData.val().length <= 4000"
+            ".validate": "newData.isString() && newData.val().length <= 8000"
           }
         },
         "users": {
           "$uid": {
-            ".write": "((auth != null && root.child('members').child(auth.uid).exists() && root.child('members').child(auth.uid).val() === root.child('appSecret').val()) && !root.child('rooms').child($key).child('kicked').child(auth.uid).exists()) && auth.uid === $uid && root.child('rooms').child($key).child('meta').exists()",
-            ".validate": "newData.hasChildren(['name']) && newData.child('name').isString() && newData.child('name').val().length <= 30"
+            ".write": "((auth != null && root.child('members').child(auth.uid).exists() && root.child('members').child(auth.uid).val() === root.child('appSecret').val()) && !root.child('rooms').child($key).child('kicked').child(auth.uid).exists()) && root.child('rooms').child($key).child('meta').exists() && (auth.uid === $uid || (!newData.exists() && data.child('online').val() === false && data.child('offlineAt').val() < now - 86400000))",
+            // name = alter Raum (Klartext), e = verschlüsselt
+            ".validate": "(newData.child('name').isString() && newData.child('name').val().length <= 30) || (newData.child('e').isString() && newData.child('e').val().length <= 3000)"
           }
         },
         "pings": {
@@ -52,40 +62,49 @@
           "$id": {
             // Anlegen: nur unter eigenem Namen. Löschen und Verschieben: jeder im Raum.
             ".write": "((auth != null && root.child('members').child(auth.uid).exists() && root.child('members').child(auth.uid).val() === root.child('appSecret').val()) && !root.child('rooms').child($key).child('kicked').child(auth.uid).exists()) && root.child('rooms').child($key).child('meta').exists() && ((!data.exists() && newData.child('by').val() === auth.uid) || (data.exists() && !newData.exists()) || (data.exists() && newData.exists() && newData.child('by').val() === data.child('by').val() && newData.child('kind').val() === data.child('kind').val()))",
-            ".validate": "newData.hasChildren(['lat', 'lng', 'kind', 'by', 'name', 'ts']) && newData.child('lat').isNumber() && newData.child('lng').isNumber() && (!newData.child('note').exists() || newData.child('note').val().length <= 200) && (!newData.child('track').exists() || (newData.child('track').isString() && newData.child('track').val().length <= 6000))"
+            ".validate": "newData.hasChildren(['by', 'ts']) && ((newData.child('e').isString() && newData.child('e').val().length <= 12000) || (newData.hasChildren(['lat', 'lng', 'kind', 'name']) && newData.child('lat').isNumber() && newData.child('lng').isNumber() && (!newData.child('note').exists() || newData.child('note').val().length <= 200) && (!newData.child('track').exists() || (newData.child('track').isString() && newData.child('track').val().length <= 6000))))"
           }
         },
         "bearings": {
           ".write": "((auth != null && root.child('members').child(auth.uid).exists() && root.child('members').child(auth.uid).val() === root.child('appSecret').val()) && !root.child('rooms').child($key).child('kicked').child(auth.uid).exists()) && !newData.exists()",
           "$id": {
             ".write": "((auth != null && root.child('members').child(auth.uid).exists() && root.child('members').child(auth.uid).val() === root.child('appSecret').val()) && !root.child('rooms').child($key).child('kicked').child(auth.uid).exists()) && root.child('rooms').child($key).child('meta').exists() && ((!data.exists() && newData.child('by').val() === auth.uid) || (data.exists() && !newData.exists()))",
-            ".validate": "newData.hasChildren(['lat', 'lng', 'heading', 'by', 'name', 'ts']) && newData.child('heading').isNumber() && (!newData.child('note').exists() || newData.child('note').val().length <= 200)"
+            ".validate": "newData.hasChildren(['by', 'ts']) && ((newData.child('e').isString() && newData.child('e').val().length <= 4000) || (newData.hasChildren(['lat', 'lng', 'heading', 'name']) && newData.child('heading').isNumber() && (!newData.child('note').exists() || newData.child('note').val().length <= 200)))"
           }
         },
         // Aufträge: je Person ein Ziel mit Straßenroute. Jeder im Raum darf vergeben und beenden.
         "tasks": {
           "$uid": {
             ".write": "((auth != null && root.child('members').child(auth.uid).exists() && root.child('members').child(auth.uid).val() === root.child('appSecret').val()) && !root.child('rooms').child($key).child('kicked').child(auth.uid).exists()) && root.child('rooms').child($key).child('meta').exists()",
-            ".validate": "newData.hasChildren(['lat', 'lng', 'by', 'ts']) && newData.child('lat').isNumber() && newData.child('lng').isNumber() && (!newData.child('route').exists() || (newData.child('route').isString() && newData.child('route').val().length <= 20000)) && (!newData.child('label').exists() || (newData.child('label').isString() && newData.child('label').val().length <= 100))"
+            ".validate": "newData.hasChildren(['by', 'ts']) && (newData.child('e').isString() && newData.child('e').val().length <= 40000) || newData.hasChildren(['lat', 'lng', 'by', 'ts']) && newData.child('lat').isNumber() && newData.child('lng').isNumber() && (!newData.child('route').exists() || (newData.child('route').isString() && newData.child('route').val().length <= 20000)) && (!newData.child('label').exists() || (newData.child('label').isString() && newData.child('label').val().length <= 100))"
           }
         },
         // Orte (dauerhaft) und Zeichnungen: jeder im Raum darf anlegen und löschen
         "places": {
           "$id": {
             ".write": "((auth != null && root.child('members').child(auth.uid).exists() && root.child('members').child(auth.uid).val() === root.child('appSecret').val()) && !root.child('rooms').child($key).child('kicked').child(auth.uid).exists()) && root.child('rooms').child($key).child('meta').exists()",
-            ".validate": "newData.hasChildren(['lat', 'lng', 'name']) && newData.child('lat').isNumber() && newData.child('lng').isNumber() && newData.child('name').isString() && newData.child('name').val().length <= 60"
+            ".validate": "newData.hasChildren(['by', 'ts']) && (newData.child('e').isString() && newData.child('e').val().length <= 2000) || newData.hasChildren(['lat', 'lng', 'name']) && newData.child('lat').isNumber() && newData.child('lng').isNumber() && newData.child('name').isString() && newData.child('name').val().length <= 60"
           }
         },
         "drawings": {
           "$id": {
             ".write": "((auth != null && root.child('members').child(auth.uid).exists() && root.child('members').child(auth.uid).val() === root.child('appSecret').val()) && !root.child('rooms').child($key).child('kicked').child(auth.uid).exists()) && root.child('rooms').child($key).child('meta').exists()",
-            ".validate": "newData.isString() && newData.val().length <= 30000"
+            ".validate": "newData.isString() && newData.val().length <= 45000"
           }
         },
         "chat": {
           "$id": {
-            ".write": "((auth != null && root.child('members').child(auth.uid).exists() && root.child('members').child(auth.uid).val() === root.child('appSecret').val()) && !root.child('rooms').child($key).child('kicked').child(auth.uid).exists()) && root.child('rooms').child($key).child('meta').exists() && !data.exists() && newData.child('by').val() === auth.uid",
-            ".validate": "newData.hasChildren(['text', 'by', 'ts']) && newData.child('text').isString() && newData.child('text').val().length <= 500"
+            ".write": "((auth != null && root.child('members').child(auth.uid).exists() && root.child('members').child(auth.uid).val() === root.child('appSecret').val()) && !root.child('rooms').child($key).child('kicked').child(auth.uid).exists()) && root.child('rooms').child($key).child('meta').exists() && ((!data.exists() && newData.child('by').val() === auth.uid) || (data.exists() && !newData.exists() && data.child('ts').val() < now - 86400000))",
+            ".validate": "newData.hasChildren(['by', 'ts']) && ((newData.child('text').isString() && newData.child('text').val().length <= 500) || (newData.child('e').isString() && newData.child('e').val().length <= 3000))"
+          }
+        },
+        // Löschfrist: bei der Prüfung abgewählte Einträge werden hier als "aufbewahren" markiert
+        "keep": {
+          "$col": {
+            "$id": {
+              ".write": "((auth != null && root.child('members').child(auth.uid).exists() && root.child('members').child(auth.uid).val() === root.child('appSecret').val()) && !root.child('rooms').child($key).child('kicked').child(auth.uid).exists()) && root.child('rooms').child($key).child('meta').exists()",
+              ".validate": "newData.isBoolean()"
+            }
           }
         },
         // Vom Admin entfernte Geräte: kein Zugriff mehr auf den Raum. Jeder sieht nur, ob er selbst entfernt wurde.

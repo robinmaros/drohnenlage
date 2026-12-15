@@ -21,6 +21,11 @@
    `drohnenlage-admin|ADMINBENUTZER|AdminPasswort` (Benutzer in Großbuchstaben, Passwort genau wie eingegeben).
    Admins sehen im Menü unter „🛡 Admin“ alle Räume, können ohne Passwort beitreten, Räume löschen
    und Mitglieder entfernen. Wird der Wert geändert, verlieren alle Geräte die Admin-Rechte.
+   Beim ersten Admin-Login erzeugt die App ein Admin-Schlüsselpaar (`adminPub`, `adminKey`). Damit kann der Admin
+   verschlüsselte Räume öffnen, sobald dort ein Mitglied die App einmal geöffnet hat.
+
+> **Nach jedem Update mit geänderten Regeln** den Inhalt von `database.rules.json` erneut in den Reiter „Regeln“
+> kopieren und **Veröffentlichen** drücken.
 
 ### 2. GitHub Pages (Webseite)
 1. Ein Repository auf github.com anlegen, z. B. `drohnenlage`, und die Projektdateien hochladen.

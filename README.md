@@ -7,6 +7,12 @@ und lässt sich zum Startbildschirm hinzufügen.
 
 - **Zugang** nur mit gemeinsamem Benutzernamen und Passwort
 - **Räume** mit Raumname und Passwort. Im Raum darf jeder alles.
+- **Ende-zu-Ende-Verschlüsselung** (AES-256-GCM): Der Schlüssel wird auf dem Gerät aus Raumname und Passwort
+  abgeleitet. Die Datenbank sieht nur verschlüsselte Inhalte. Neue Räume sind immer verschlüsselt (🔒).
+- **E-Akte** zum Einsatzabschluss: Bericht mit Beteiligten, Sichtungen samt Verlauf, Peilungen, Aufträgen und Protokoll,
+  als PDF (Drucken) oder Datei. Wird nur auf dem Gerät erstellt.
+- **Löschfrist 24 h:** Ältere Einträge werden zum Löschen vorgeschlagen. Gelöscht wird nur nach Prüfung und Bestätigung,
+  abgewählte Einträge bleiben erhalten.
 - **Karte:** OpenStreetMap, Satellit und Topografisch, wahlweise dunkel
 - **Offizielle Drohnen-Geozonen** der DFS (dipul): Flughafen-Sperrzonen, Kontrollzonen, Flugbeschränkungsgebiete,
   temporäre Einschränkungen, jeweils zuschaltbar
