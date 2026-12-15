@@ -1709,7 +1709,7 @@ ${T(['Zeit', 'Art', 'Position', 'Bemerkung', 'Gemeldet von', opt.tracks ? 'Beweg
 <h2>Peilungen</h2>
 ${T(['Zeit', 'Standort', 'Richtung', 'Neigung', 'Bemerkung', 'Von'], [...a.bearings].sort((x, y) => x.ts - y.ts).map(b => [fmtDT(b.ts), fmtLL(b), fmtH(b.heading), b.elev != null ? Math.round(b.elev) + '°' : '–', esc(b.note) || '–', esc(b.name)]))}
 <h2>Aufträge</h2>
-${T(['Zeit', 'Ziel', 'Position', 'Entfernung', 'Vergeben von'], a.tasks.map(t => [fmtDT(t.ts), esc(t.label) || 'Ort auf der Karte', fmtLL(t), t.dist != null ? fmtDist(t.dist) : '–', esc(t.name)]))}
+${T(['Zeit', 'Ziel', 'Position', 'Strecke', 'Vergeben von'], a.tasks.map(t => [fmtDT(t.ts), esc(t.label) || 'Ort auf der Karte', fmtLL(t), t.dist != null ? fmtDist(t.dist) : '–', esc(t.name)]))}
 <h2>Orte</h2>
 ${T(['Name', 'Position', 'Angelegt von'], a.places.map(p => [esc(p.name), fmtLL(p), esc(p.byName)]))}
 <h2>Kartenelemente</h2>
