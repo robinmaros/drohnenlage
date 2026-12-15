@@ -24,3 +24,5 @@ und lässt sich zum Startbildschirm hinzufügen.
 - **Zeichnen:** Linien und Flächen, z. B. Sektoren oder Absperrungen
 - **Chat.** Sichtungen, Peilungen und Aufträge erscheinen dort automatisch.
 - **Teilnehmerliste** mit Entfernung und Richtung
+- **Routen und Wegspur** der anderen, im Menü ein- und ausschaltbar
+- **Am PC:** Chat und Teilnehmer als Seitenleiste neben der Karte, einzeln minimierbar

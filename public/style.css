@@ -191,3 +191,29 @@ details summary { cursor: pointer; font-weight: 600; margin: 12px 0 4px; }
 .gps-help ol { padding-left: 20px; margin: 8px 0 14px; line-height: 1.45; }
 .gps-help li { margin-bottom: 8px; }
 #gpsRetry { width: 100%; }
+
+/* ---------- Seitenleiste auf großen Bildschirmen ---------- */
+.sheet .mini, .sheet .hbtns { display: none; }
+.sheet .hbtns .close { display: inline-block; }
+.sheet.docked .hbtns { display: flex; gap: 6px; }
+.sheet.docked .mini { display: inline-block; font-size: 20px; font-weight: 700; width: 36px; height: 36px; border-radius: 50%; background: var(--panel2); line-height: 1; }
+#dock { display: none; }
+@media (min-width: 1000px) {
+  #dock { display: flex; flex-direction: column; gap: 10px; position: fixed; top: calc(8px + var(--st)); right: 12px; bottom: 12px; width: 370px; z-index: 1400; pointer-events: none; }
+  #dock.allmin { bottom: auto; }
+  #dock .sheet.docked { position: static; transform: none; transition: none; width: auto; max-height: none; height: auto; display: none; flex-direction: column; flex: 1 1 0; min-height: 0; border: 1px solid var(--line); border-radius: 16px; padding: 10px 14px 12px; pointer-events: auto; box-shadow: 0 6px 22px rgba(0,0,0,.45); }
+  #dock .sheet.docked.open { display: flex; }
+  #dock .sheet.docked.min { flex: 0 0 auto; padding-bottom: 8px; }
+  #dock .sheet.docked.min > :not(header) { display: none !important; }
+  #dock .sheet.docked > header { margin-bottom: 4px; }
+  #dock .sheet.docked h2 { cursor: pointer; user-select: none; }
+  #dock .sheet.docked #userList { overflow: auto; flex: 1; min-height: 0; }
+  body.dock-on #map { right: 394px; }
+  body.dock-on #topbar, body.dock-on #taskBar { right: 394px; }
+  body.dock-on #fabs { right: 404px; }
+  body.dock-on #banner { left: calc((100% - 394px) / 2); }
+  /* andere Fenster schweben links über der Karte */
+  .sheet:not(.docked) { left: 12px; right: auto; top: calc(66px + var(--st)); bottom: auto; width: 400px; max-height: calc(100vh - 200px); border-radius: 18px; border: 1px solid var(--line); transform: translateX(-115%); }
+  .sheet.tall:not(.docked) { height: calc(100vh - 200px); }
+  .sheet.open:not(.docked) { transform: none; }
+}

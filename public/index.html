@@ -17,6 +17,7 @@
 </head>
 <body>
 <div id="map"></div>
+<aside id="dock"></aside>
 
 <!-- Kopfzeile -->
 <header id="topbar">
@@ -137,7 +138,7 @@
 </section>
 
 <section id="sheetChat" class="sheet tall">
-  <header><h2>Chat</h2><button class="close">✕</button></header>
+  <header><h2>Chat</h2><span class="hbtns"><button class="mini" title="Minimieren">–</button><button class="close">✕</button></span></header>
   <div id="chatList"></div>
   <form id="chatForm"><input id="chatInput" maxlength="500" placeholder="Nachricht…" autocomplete="off"><button class="primary">Senden</button></form>
 </section>
@@ -194,7 +195,7 @@
 </section>
 
 <section id="sheetUsers" class="sheet tall">
-  <header><h2>Teilnehmer</h2><button class="close">✕</button></header>
+  <header><h2>Teilnehmer</h2><span class="hbtns"><button class="mini" title="Minimieren">–</button><button class="close">✕</button></span></header>
   <div id="userList"></div>
 </section>
 
@@ -230,6 +231,8 @@
     <label>Kartendarstellung<select id="mDark"><option value="auto">🌓 Automatisch (wie Handy)</option><option value="light">☀️ Hell</option><option value="dark">🌙 Dunkel</option></select></label>
     <label class="check"><input id="mWake" type="checkbox"> Bildschirm anlassen</label>
     <label class="check"><input id="mFollow" type="checkbox" checked> Karte folgt meiner Position</label>
+    <label class="check"><input id="mRoutes" type="checkbox" checked> Routen der anderen anzeigen</label>
+    <label class="check"><input id="mTrails" type="checkbox"> Wegspur der anderen (letzte 30 Min.)</label>
     <label class="check"><input id="mSound" type="checkbox" checked> Ton &amp; Vibration bei Drohnensichtung</label>
     <button id="mClear" class="secondary danger-text">🗑 Alle Pings &amp; Peilungen löschen</button>
     <button id="mLeave" class="secondary danger-text">Raum verlassen</button>

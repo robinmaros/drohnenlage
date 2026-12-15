@@ -122,6 +122,7 @@ const lyr = {
   rings: L.layerGroup().addTo(map), tasks: L.layerGroup().addTo(map), tracks: L.layerGroup().addTo(map), bearings: L.layerGroup().addTo(map), fixes: L.layerGroup().addTo(map),
   pings: L.layerGroup().addTo(map), users: L.layerGroup().addTo(map), target: L.layerGroup().addTo(map),
 };
+lyr.trails = L.layerGroup().addTo(map);
 lyr.places = L.layerGroup(); lyr.drawings = L.layerGroup(); lyr.draft = L.layerGroup().addTo(map);
 for (const [n, l] of [['📌 Orte', lyr.places], ['✏️ Zeichnungen', lyr.drawings]]) {
   layerCtl.addOverlay(l, n);
@@ -321,7 +322,9 @@ function renderTask(uid) {
   const color = uid === S.me.id ? '#2563eb' : colorFor(uid);
   const g = L.featureGroup();
   const pts = parseJSON(t.route, null);
-  if (pts && pts.length > 1) {
+  const showLine = uid === S.me.id || S.showRoutes;
+  if (!showLine) {}
+  else if (pts && pts.length > 1) {
     L.polyline(pts, { color: '#fff', weight: 9, opacity: 0.75 }).addTo(g);
     L.polyline(pts, { color, weight: 5, opacity: 0.95 }).addTo(g);
   } else {
@@ -768,12 +771,13 @@ function onMsg(m) {
       break;
     }
     case 'joined': onJoined(m); break;
-    case 'user': S.users.set(m.user.id, m.user); renderUser(m.user); renderCount(); refreshUsers();
+    case 'user': S.users.set(m.user.id, m.user); renderUser(m.user); addTrail(m.user); renderCount(); refreshUsers();
       if (S.tasks.has(m.user.id) && !S.tasks.get(m.user.id).route) renderTask(m.user.id);
       break;
     case 'user:left': {
       S.users.delete(m.id);
       const mk = markers.users.get(m.id); if (mk) { lyr.users.removeLayer(mk.marker); markers.users.delete(m.id); }
+      trails.delete(m.id); renderTrails();
       renderCount(); refreshUsers(); break;
     }
     case 'ping:add': if (!S.pings.has(m.ping.id)) addPing(m.ping, m.fresh !== false); break;
@@ -810,13 +814,13 @@ function onJoined(m) {
   markers.pings.clear(); markers.bearings.clear(); markers.tracks.clear(); markers.tasks.clear(); markers.places.clear(); markers.drawings.clear();
   S.pings.clear(); S.bearings.clear(); S.tasks.clear(); updateTaskBar();
   for (const mk of markers.users.values()) lyr.users.removeLayer(mk.marker);
-  markers.users.clear(); S.users.clear();
+  markers.users.clear(); S.users.clear(); trails.clear();
 
   m.room.pings.forEach(p => addPing(p, false));
   m.room.bearings.forEach(b => addBearing(b, false));
   S.rings = m.room.rings;
   renderRings();
-  m.users.forEach(u => { S.users.set(u.id, u); renderUser(u); });
+  m.users.forEach(u => { S.users.set(u.id, u); renderUser(u); addTrail(u); });
   $('#chatList').innerHTML = ''; S.unread = 0; updateBadge();
   m.room.chat.forEach(c => addChat(c, false));
 
@@ -932,13 +936,89 @@ async function doJoin(req, interactive) {
 }
 
 /* ================= Sheets ================= */
+// Auf großen Bildschirmen (PC) liegen Chat und Teilnehmer in einer Seitenleiste,
+// können gleichzeitig offen sein und einzeln minimiert werden.
+const wideMQ = matchMedia('(min-width: 1000px)');
+const DOCK = ['sheetChat', 'sheetUsers'];
+const dockState = Object.assign({ sheetChat: 'open', sheetUsers: 'open' }, store.get('dock', {}));
+const chatVisible = () => { const c = $('#sheetChat'); return c.classList.contains('open') && !c.classList.contains('min'); };
+function applyDock() {
+  const wide = wideMQ.matches, dock = $('#dock');
+  let any = false;
+  for (const id of DOCK) {
+    const el = $('#' + id), st = dockState[id] || 'closed';
+    if (wide) {
+      if (el.parentElement !== dock) dock.append(el);
+      el.classList.add('docked');
+      el.classList.toggle('open', st !== 'closed');
+      el.classList.toggle('min', st === 'min');
+      const mb = el.querySelector('.mini'); mb.textContent = st === 'min' ? '+' : '–'; mb.title = st === 'min' ? 'Aufklappen' : 'Minimieren';
+      if (st !== 'closed') any = true;
+    } else if (el.classList.contains('docked')) {
+      document.body.append(el);
+      el.classList.remove('docked', 'min', 'open');
+    }
+  }
+  const allMin = DOCK.every(id => dockState[id] !== 'open');
+  dock.classList.toggle('allmin', allMin);
+  document.body.classList.toggle('dock-on', wide && any);
+  map.invalidateSize();
+  if (chatVisible()) { S.unread = 0; updateBadge(); scrollChat(); }
+  refreshUsers();
+}
+function setDock(id, st) { dockState[id] = st; store.set('dock', dockState); applyDock(); }
 function openSheet(id) {
-  $$('.sheet').forEach(s => s.classList.toggle('open', s.id === id && !s.classList.contains('open')));
-  if (id === 'sheetChat' && $('#sheetChat').classList.contains('open')) { S.unread = 0; updateBadge(); scrollChat(); }
+  const el = $('#' + id);
+  if (el.classList.contains('docked')) {
+    setDock(id, el.classList.contains('open') && !el.classList.contains('min') ? 'closed' : 'open');
+    return;
+  }
+  $$('.sheet').forEach(s => { if (!s.classList.contains('docked')) s.classList.toggle('open', s.id === id && !s.classList.contains('open')); });
+  if (id === 'sheetChat' && chatVisible()) { S.unread = 0; updateBadge(); scrollChat(); }
   if (id === 'sheetUsers') refreshUsers(true);
 }
-const closeSheets = () => $$('.sheet').forEach(s => s.classList.remove('open'));
-$$('.sheet .close').forEach(b => b.onclick = closeSheets);
+const closeSheets = () => $$('.sheet:not(.docked)').forEach(s => s.classList.remove('open'));
+$$('.sheet .close').forEach(b => b.onclick = () => {
+  const sh = b.closest('.sheet');
+  if (sh.classList.contains('docked')) setDock(sh.id, 'closed'); else closeSheets();
+});
+$$('.sheet .mini').forEach(b => b.onclick = () => {
+  const sh = b.closest('.sheet');
+  setDock(sh.id, sh.classList.contains('min') ? 'open' : 'min');
+});
+$$('.sheet > header h2').forEach(h => h.onclick = () => {
+  const sh = h.closest('.sheet');
+  if (sh.classList.contains('docked')) setDock(sh.id, sh.classList.contains('min') ? 'open' : 'min');
+});
+wideMQ.addEventListener('change', applyDock);
+
+/* ---------- Routen & Wegspuren der anderen ---------- */
+const TRAIL_MIN = 30;
+const trails = new Map();
+S.showRoutes = store.get('showRoutes', true);
+S.showTrails = store.get('showTrails', false);
+function addTrail(u) {
+  if (!u || u.id === S.me.id || u.lat == null) return;
+  const t = trails.get(u.id) || [], last = t[t.length - 1], ts = Date.now();
+  if (last && dist({ lat: last[0], lng: last[1] }, u) < 15) return;
+  t.push([u.lat, u.lng, ts]);
+  while (t.length && ts - t[0][2] > TRAIL_MIN * 60e3) t.shift();
+  trails.set(u.id, t);
+  if (S.showTrails) renderTrails();
+}
+function renderTrails() {
+  lyr.trails.clearLayers();
+  if (!S.showTrails) return;
+  const cut = Date.now() - TRAIL_MIN * 60e3;
+  for (const [uid, t] of trails) {
+    const pts = t.filter(p => p[2] > cut).map(p => [p[0], p[1]]);
+    const u = S.users.get(uid);
+    if (u && u.lat != null) pts.push([u.lat, u.lng]);
+    if (pts.length < 2) continue;
+    L.polyline(pts, { color: colorFor(uid), weight: 3, opacity: 0.75, dashArray: '2 7', lineCap: 'round', interactive: false }).addTo(lyr.trails);
+  }
+}
+setInterval(() => { if (S.showTrails) renderTrails(); }, 60e3);
 
 /* ---------- Ping setzen ---------- */
 $('.kinds').innerHTML = Object.entries(KINDS).map(([k, v]) =>
@@ -961,7 +1041,7 @@ function openPingSheet(at) {
   $('#pingNote').value = '';
   $('#pingSeen').value = hhmm(new Date(Date.now() + S.skew));
   showSeen();
-  $$('.sheet').forEach(s => s.classList.remove('open'));
+  closeSheets();
   $('#sheetPing').classList.add('open');
 }
 function placePing(ll) {
@@ -1165,7 +1245,7 @@ function openAssign(at) {
       <span class="sw" style="background:${u.id === S.me.id ? '#2563eb' : colorFor(u.id)}"></span>
       <div class="grow"><b>${unitOf(u) ? unitOf(u).emoji + ' ' : ''}${esc(u.id === S.me.id ? u.name + ' (ich)' : u.name)}</b><div class="muted tiny">${unitOf(u) ? unitOf(u).label + ' · ' : ''}${d}${busy}</div></div><span>➜</span></button>`;
   }).join('') || '<p class="muted">Niemand online.</p>';
-  $$('.sheet').forEach(s => s.classList.remove('open'));
+  closeSheets();
   $('#sheetAssign').classList.add('open');
 }
 async function assignTo(uid) {
@@ -1285,8 +1365,7 @@ function addChat(c, fresh) {
   el.innerHTML = c.sys ? `${esc(c.text)} <span class="tm">${fmtTime(c.ts)}</span>`
     : `<div><span class="who" style="color:${mine ? '#fff' : colorFor(c.by)}">${esc(c.name)}</span><span class="tm">${fmtTime(c.ts)}</span></div>${esc(c.text)}`;
   $('#chatList').append(el);
-  const open = $('#sheetChat').classList.contains('open');
-  if (open) scrollChat();
+  if (chatVisible()) scrollChat();
   else if (fresh && !mine) {
     S.unread++; updateBadge();
     if (!c.sys) toast(`💬 ${c.name}: ${c.text.slice(0, 80)}`);
@@ -1303,7 +1382,8 @@ $('#chatForm').onsubmit = e => {
 
 /* ---------- Teilnehmerliste ---------- */
 function refreshUsers(force) {
-  if (!force && !$('#sheetUsers').classList.contains('open')) return;
+  const us = $('#sheetUsers');
+  if (!force && (!us.classList.contains('open') || us.classList.contains('min'))) return;
   const list = [...S.users.values()].sort((a, b) => (b.online - a.online) || a.name.localeCompare(b.name));
   $('#userList').innerHTML = list.map(u => {
     const self = u.id === S.me.id;
@@ -1327,6 +1407,11 @@ $('#mShare').onclick = async () => {
   } catch {}
 };
 $('#mFollow').onchange = e => { S.follow = e.target.checked; if (S.follow && S.pos) map.panTo([S.pos.lat, S.pos.lng]); };
+$('#mRoutes').checked = S.showRoutes;
+$('#mRoutes').onchange = e => { S.showRoutes = e.target.checked; store.set('showRoutes', S.showRoutes); for (const uid of S.tasks.keys()) renderTask(uid); };
+$('#mTrails').checked = S.showTrails;
+$('#mTrails').onchange = e => { S.showTrails = e.target.checked; store.set('showTrails', S.showTrails); renderTrails(); };
+applyDock();
 $('#mSound').checked = S.sound;
 $('#mSound').onchange = e => { S.sound = e.target.checked; store.set('sound', S.sound); if (S.sound) { unlockAudio(); alarm(); } };
 $('#mClear').onclick = () => { if (confirm('Wirklich alle Pings und Peilungen für alle löschen?')) send({ t: 'pings:clear' }); };
