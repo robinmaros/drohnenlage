@@ -638,7 +638,7 @@ async function fbJoin(req) {
   const room = (req.room || '').trim().replace(/\s+/g, ' ');
   if (!room) throw new Error('Bitte den Raumnamen eingeben.');
   const getMeta = async k => { try { return (await FB.get(FB.ref(fb.db, `rooms/${k}/meta`))).val(); } catch { return null; } };
-  let key = await roomKey(room, req.password), meta = null;
+  let key = req.key || await roomKey(room, req.password), meta = null;
   if (req.t === 'create') {
     try {
       await FB.update(FB.ref(fb.db), {
@@ -651,9 +651,14 @@ async function fbJoin(req) {
     }
   }
   meta = await getMeta(key);
+  if (!meta && req.key && req.password) { key = await roomKey(room, req.password); meta = await getMeta(key); }
   // Rückfall: alter Raum mit 6-stelligem Code
   if (!meta && /^[A-Za-z0-9]{6}$/.test(room)) { const k = await legacyKey(room, req.password); meta = await getMeta(k); if (meta) key = k; }
-  if (!meta) throw new Error('Raum nicht gefunden oder Passwort falsch.');
+  if (!meta) {
+    let kicked = false;
+    try { kicked = (await FB.get(FB.ref(fb.db, `rooms/${key}/kicked/${fb.uid}`))).exists(); } catch {}
+    throw new Error(kicked ? 'Du wurdest von einem Admin aus diesem Raum entfernt.' : 'Raum nicht gefunden oder Passwort falsch.');
+  }
   R.unsub.forEach(f => f()); R.unsub = [];
   R.key = key; R.joinedAt = Date.now() + S.skew;
   S.me.name = req.name;
@@ -669,6 +674,9 @@ async function fbJoin(req) {
   const on = (fn, q, cb) => R.unsub.push(fn(q, cb));
   const usr = s => { const v = s.val() || {}; return { id: s.key, name: v.name || '?', lat: v.lat ?? null, lng: v.lng ?? null, acc: v.acc ?? null, heading: v.heading ?? null, ts: v.ts || 0, online: !!v.online, offlineAt: v.offlineAt || 0, unit: v.unit || null }; };
   const userEvt = s => { const u = usr(s); if (!u.online && now() - u.offlineAt > USER_GONE) return onMsg({ t: 'user:left', id: u.id }); onMsg({ t: 'user', user: u }); };
+  on(FB.onValue, FB.ref(fb.db, `rooms/${key}/kicked/${fb.uid}`), s => { if (s.exists()) forcedOut('Du wurdest von einem Admin aus dem Raum entfernt.'); });
+  R.unsub.push(FB.onValue(rref('meta'), s => { if (!s.exists()) forcedOut('Der Raum wurde von einem Admin gelöscht.'); },
+    () => setTimeout(() => forcedOut('Der Raum wurde von einem Admin gelöscht oder du wurdest entfernt.'), 800)));
   on(FB.onChildAdded, rref('users'), userEvt);
   on(FB.onChildChanged, rref('users'), userEvt);
   on(FB.onChildRemoved, rref('users'), s => onMsg({ t: 'user:left', id: s.key }));
@@ -755,6 +763,13 @@ function send(m) {
   }
   return true;
 }
+function forcedOut(msg) {
+  if (!R.key) return;
+  R.unsub.forEach(f => f()); R.unsub = []; R.key = null;
+  store.set('session', null);
+  sessionStorage.setItem('outMsg', msg);
+  location.href = location.pathname;
+}
 async function leaveRoom() {
   if (!fb || !R.key) return;
   const u = rref('users/' + fb.uid);
@@ -809,8 +824,8 @@ function onJoined(m) {
   S.me.id = m.you.id;
   S.room = { code: m.room.code, name: m.room.name };
   // Rejoin bei Verbindungsabbruch ohne erneute Eingabe
-  joinReq = { ...joinReq, t: 'join', room: m.room.code };
-  store.set('session', { room: m.room.code, password: joinReq.password, name: joinReq.name });
+  joinReq = { ...joinReq, t: 'join', room: m.room.code, key: R.key };
+  store.set('session', { room: m.room.code, key: R.key, password: joinReq.password || '', name: joinReq.name });
   history.replaceState(null, '', `?raum=${encodeURIComponent(m.room.name)}`);
 
   for (const l of Object.values(lyr)) if (l !== lyr.users) l.clearLayers();
@@ -867,12 +882,14 @@ $('#jGo').onclick = () => {
   const sp = new URLSearchParams(location.search), qs = sp.get('raum') || sp.get('room');
   const sess = store.get('session', null), sRoom = sess && (sess.room || sess.code);
   $('#jName').value = store.get('name', '');
+  const out = sessionStorage.getItem('outMsg');
+  if (out) { sessionStorage.removeItem('outMsg'); $('#jErr').textContent = out; $('#jErr').classList.remove('hidden'); }
   if (qs) $('#jRoomName').value = qs;
   if (sRoom && (!qs || normRoom(qs) === normRoom(sRoom))) {
     $('#jRoomName').value = sRoom; $('#jPw').value = sess.password || '';
     // automatisch wieder beitreten
     S.me.name = sess.name;
-    joinReq = { t: 'join', room: sRoom, password: sess.password, name: sess.name, clientId };
+    joinReq = { t: 'join', room: sRoom, key: sess.key, password: sess.password, name: sess.name, clientId };
     autoJoin = true;
   }
 })();
@@ -1123,6 +1140,10 @@ document.addEventListener('click', e => {
   if (act === 'target') setTarget(id);
   if (act === 'fix-ping') { const note = 'aus Kreuzpeilung' + (b.dataset.alt ? `, Höhe ca. ${b.dataset.alt} m` : ''); send({ t: 'ping:add', lat: +b.dataset.lat, lng: +b.dataset.lng, kind: 'drone', note }); map.closePopup(); }
   if (act === 'del-ring') send({ t: 'ring:del', id });
+  if (act === 'kick') { e.stopPropagation(); kickUser(id); return; }
+  if (act === 'adm-join') adminJoin(id);
+  if (act === 'adm-del') adminDelete(id);
+  if (act === 'adm-unban') adminUnban(id);
   if (act === 'del-place') { map.closePopup(); send({ t: 'place:del', id }); }
   if (act === 'del-drawing') { map.closePopup(); send({ t: 'drawing:del', id }); }
   if (act === 'draw-undo') { draft.pts.pop(); renderDraft(); }
@@ -1390,11 +1411,92 @@ function refreshUsers(force) {
     const rel = !self && S.pos && u.lat != null ? `${fmtDist(dist(S.pos, u))} · ${fmtH(brg(S.pos, u))}` : self ? 'du' : 'keine Position';
     return `<div class="list-item" data-act="goto-user" data-id="${u.id}"><span class="sw" style="background:${self ? '#2563eb' : colorFor(u.id)};opacity:${u.online ? 1 : .4}"></span>
       <div class="grow"><b>${unitOf(u) ? unitOf(u).emoji + ' ' : ''}${esc(u.name)}</b>${unitOf(u) ? ` <span class="muted tiny">${unitOf(u).label}</span>` : ''}${u.online ? '' : ' <span class="muted tiny">(offline)</span>'}
-      <div class="muted tiny">${rel}${u.heading != null ? ` · blickt ${fmtH(u.heading)}` : ''}${u.ts ? ' · ' + ago(u.ts) : ''}</div></div></div>`;
+      <div class="muted tiny">${rel}${u.heading != null ? ` · blickt ${fmtH(u.heading)}` : ''}${u.ts ? ' · ' + ago(u.ts) : ''}</div></div>${S.admin && !self ? `<button class="x" data-act="kick" data-id="${u.id}" title="Aus dem Raum entfernen">🚫</button>` : ''}</div>`;
   }).join('');
 }
 $('#usersBtn').onclick = () => openSheet('sheetUsers');
 setInterval(() => refreshUsers(false), 3000);
+
+/* ---------- Admin ---------- */
+// Admin = wer den Admin-Zugang kennt. Geprüft wird in der Datenbank (adminSecret, nicht lesbar).
+const adminHash = (u, p) => sha256('drohnenlage-admin|' + u.trim().toUpperCase() + '|' + p);
+S.admin = false;
+let admRooms = {};
+async function loadAdmin() {
+  await fbInit();
+  let snap;
+  try { snap = await FB.get(FB.ref(fb.db, 'rooms')); } catch { S.admin = false; return false; }
+  S.admin = true; admRooms = snap.val() || {};
+  return true;
+}
+function renderAdmin() {
+  $('#admLogin').classList.toggle('hidden', S.admin);
+  $('#admPanel').classList.toggle('hidden', !S.admin);
+  if (!S.admin) return;
+  const list = Object.entries(admRooms).filter(([, r]) => r && r.meta)
+    .map(([key, r]) => {
+      const users = Object.values(r.users || {}), on = users.filter(u => u.online).length;
+      const chat = Object.values(r.chat || {}), last = Math.max(r.meta.createdAt || 0, ...chat.map(c => c.ts || 0), ...users.map(u => u.ts || 0));
+      return { key, name: r.meta.name, on, total: users.length, last, kicked: Object.keys(r.kicked || {}).length, here: key === R.key };
+    }).sort((a, b) => b.last - a.last);
+  $('#admCount').textContent = `${list.length} Räume`;
+  $('#admList').innerHTML = list.map(r => `<div class="list-item"><div class="grow"><b>${esc(r.name)}</b>${r.here ? ' <span class="muted tiny">(du bist hier)</span>' : ''}
+      <div class="muted tiny">${r.on} online · ${r.total} Teilnehmer · zuletzt aktiv ${r.last ? ago(r.last) : '–'}${r.kicked ? ` · ${r.kicked} gesperrt` : ''}</div></div>
+      ${r.kicked ? `<button class="x" data-act="adm-unban" data-id="${r.key}" title="Sperren aufheben">♻️</button>` : ''}
+      ${r.here ? '' : `<button class="x" data-act="adm-join" data-id="${r.key}" title="Beitreten">➜</button>`}
+      <button class="x" data-act="adm-del" data-id="${r.key}" title="Raum löschen">🗑</button></div>`).join('') || '<p class="muted">Keine Räume vorhanden.</p>';
+}
+async function openAdmin() {
+  openSheet('sheetAdmin');
+  $('#admList').innerHTML = '<p class="muted">Lade…</p>';
+  await loadAdmin(); renderAdmin();
+}
+$('#mAdmin').onclick = openAdmin;
+$('#jAdmin').onclick = openAdmin;
+$('#admGo').onclick = async () => {
+  const u = $('#admUser').value, pw = $('#admPw').value;
+  if (!u.trim() || !pw) return toast('Bitte Admin-Benutzer und Passwort eingeben.');
+  try { await fbInit(); await FB.set(FB.ref(fb.db, 'admins/' + fb.uid), await adminHash(u, pw)); }
+  catch { return toast('⚠️ Admin-Zugang falsch.', true); }
+  $('#admPw').value = '';
+  await loadAdmin(); renderAdmin(); refreshUsers(true);
+  toast(S.admin ? '🛡 Als Admin angemeldet' : '⚠️ Admin-Zugang falsch.', !S.admin);
+};
+$('#admLogout').onclick = async () => {
+  try { await FB.remove(FB.ref(fb.db, 'admins/' + fb.uid)); } catch {}
+  S.admin = false; renderAdmin(); refreshUsers(true); toast('Admin abgemeldet');
+};
+$('#admRefresh').onclick = async () => { await loadAdmin(); renderAdmin(); };
+function adminJoin(key) {
+  const r = admRooms[key]; if (!r) return;
+  const name = S.me.name || $('#jName').value.trim() || store.get('name', '') || 'Admin';
+  const unit = S.me.unit || $('#jUnit .unit-btn.sel')?.dataset.unit || store.get('unit', null) || 'leit';
+  S.me.name = name; S.me.unit = unit; store.set('name', name); store.set('unit', unit);
+  closeSheets();
+  const go = () => { joinReq = { t: 'join', room: r.meta.name, key, password: '', name, clientId }; doJoin(joinReq, true); };
+  if (R.key) leaveRoom().finally(go); else go();
+}
+async function adminDelete(key) {
+  const r = admRooms[key]; if (!r) return;
+  if (!confirm(`Raum „${r.meta.name}“ mit allen Pings, Chat und Teilnehmern endgültig löschen?`)) return;
+  try { await FB.remove(FB.ref(fb.db, 'rooms/' + key)); toast(`🗑 Raum „${r.meta.name}“ gelöscht`); }
+  catch (e) { toast('⚠️ Löschen nicht möglich: ' + e.message, true); }
+  await loadAdmin(); renderAdmin();
+}
+async function adminUnban(key) {
+  try { await FB.remove(FB.ref(fb.db, `rooms/${key}/kicked`)); toast('♻️ Sperren aufgehoben'); } catch (e) { toast('⚠️ ' + e.message, true); }
+  await loadAdmin(); renderAdmin();
+}
+async function kickUser(uid) {
+  const n = userName(uid);
+  if (!S.admin || !R.key || !confirm(`${n} aus dem Raum entfernen? Das Gerät kann dem Raum danach nicht mehr beitreten.`)) return;
+  try {
+    await FB.update(rref(), { [`kicked/${uid}`]: { ts: FB.serverTimestamp(), name: n, by: S.me.name }, [`users/${uid}`]: null, [`tasks/${uid}`]: null });
+    sysChat(`🛡 ${S.me.name} hat ${n} aus dem Raum entfernt`);
+  } catch (e) { toast('⚠️ Entfernen nicht möglich: ' + e.message, true); }
+}
+// Beim Start prüfen, ob dieses Gerät Admin ist (still, ohne Meldung)
+setTimeout(() => { if (configured) loadAdmin().then(() => refreshUsers(true)).catch(() => {}); }, 2500);
 
 /* ---------- Menü ---------- */
 $('#menuBtn').onclick = () => openSheet('sheetMenu');

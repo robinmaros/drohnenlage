@@ -17,6 +17,11 @@
    (alles in Großbuchstaben). Der Wert steht **nicht** im Repository; ihn gibt es nur beim Administrator.
    Wird der Wert geändert, sind alle Geräte abgemeldet und brauchen die neuen Zugangsdaten.
 
+7. **Admin-Zugang (optional):** genauso einen Eintrag `adminSecret` anlegen, Wert = SHA-256 von
+   `drohnenlage-admin|ADMINBENUTZER|AdminPasswort` (Benutzer in Großbuchstaben, Passwort genau wie eingegeben).
+   Admins sehen im Menü unter „🛡 Admin“ alle Räume, können ohne Passwort beitreten, Räume löschen
+   und Mitglieder entfernen. Wird der Wert geändert, verlieren alle Geräte die Admin-Rechte.
+
 ### 2. GitHub Pages (Webseite)
 1. Ein Repository auf github.com anlegen, z. B. `drohnenlage`, und die Projektdateien hochladen.
 2. Im Repository **Settings → Pages**, bei „Source“ **GitHub Actions** wählen. Den Rest erledigt der

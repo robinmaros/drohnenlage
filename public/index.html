@@ -94,6 +94,7 @@
     <label>Raum-Passwort<input id="jPw" type="password" maxlength="100" placeholder="mind. 4 Zeichen"></label>
     <p id="jErr" class="err hidden"></p>
     <button id="jGo" class="primary">Beitreten</button>
+    <button id="jAdmin" class="linkish" type="button">🛡 Admin</button>
     <p class="muted tiny">Beim Beitreten wird dein Standort und deine Blickrichtung mit allen im Raum geteilt, solange die App offen ist.</p>
   </div>
 </section>
@@ -215,6 +216,20 @@
   <button id="gpsRetry" class="primary">Erneut versuchen</button>
 </section>
 
+<section id="sheetAdmin" class="sheet tall">
+  <header><h2>🛡 Admin</h2><button class="close">✕</button></header>
+  <div id="admLogin" class="col">
+    <label>Admin-Benutzer<input id="admUser" autocomplete="username" autocapitalize="characters"></label>
+    <label>Admin-Passwort<input id="admPw" type="password" autocomplete="current-password"></label>
+    <button id="admGo" class="primary">Als Admin anmelden</button>
+  </div>
+  <div id="admPanel" class="hidden adm">
+    <div class="row adm-top"><b id="admCount"></b><span class="grow"></span><button id="admRefresh" class="secondary">↻</button><button id="admLogout" class="secondary">Admin abmelden</button></div>
+    <div id="admList"></div>
+    <p class="muted tiny">➜ beitreten · 🗑 Raum löschen · ♻️ Sperren aufheben. Mitglieder entfernen: im Raum unter Teilnehmer mit 🚫.</p>
+  </div>
+</section>
+
 <section id="sheetMenu" class="sheet">
   <header><h2 id="menuTitle">Raum</h2><button class="close">✕</button></header>
   <div class="room-info">
@@ -232,6 +247,7 @@
     <button id="mClear" class="secondary danger-text">🗑 Alle Pings &amp; Peilungen löschen</button>
     <button id="mLeave" class="secondary danger-text">Raum verlassen</button>
     <button id="mLogout" class="secondary danger-text">Abmelden (Gerät sperren)</button>
+    <button id="mAdmin" class="secondary">🛡 Admin</button>
   </div>
   <p class="muted tiny">Hinweis: Der Standort wird nur gesendet, solange die App geöffnet und der Bildschirm an ist.</p>
 </section>

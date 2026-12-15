@@ -193,9 +193,8 @@ details summary { cursor: pointer; font-weight: 600; margin: 12px 0 4px; }
 #gpsRetry { width: 100%; }
 
 /* ---------- Seitenleiste auf großen Bildschirmen ---------- */
-.sheet .mini, .sheet .hbtns { display: none; }
-.sheet .hbtns .close { display: inline-block; }
-.sheet.docked .hbtns { display: flex; gap: 6px; }
+.sheet .hbtns { display: flex; gap: 6px; }
+.sheet .mini { display: none; }
 .sheet.docked .mini { display: inline-block; font-size: 20px; font-weight: 700; width: 36px; height: 36px; border-radius: 50%; background: var(--panel2); line-height: 1; }
 #dock { display: none; }
 @media (min-width: 1000px) {
@@ -217,3 +216,12 @@ details summary { cursor: pointer; font-weight: 600; margin: 12px 0 4px; }
   .sheet.tall:not(.docked) { height: calc(100vh - 200px); }
   .sheet.open:not(.docked) { transform: none; }
 }
+
+/* ---------- Admin ---------- */
+#sheetAdmin { z-index: 2200; }
+#sheetAdmin .adm { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+#admList { flex: 1; overflow: auto; min-height: 0; }
+.adm-top { display: flex; align-items: center; gap: 6px; margin: 4px 0 6px; }
+.adm-top .grow { flex: 1; }
+.adm-top button { padding: 6px 10px; width: auto; }
+.linkish { background: none; border: 0; color: var(--muted, #94a3b8); font-size: 13px; margin-top: 8px; text-decoration: underline; width: 100%; }
