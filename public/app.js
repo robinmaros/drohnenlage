@@ -455,22 +455,40 @@ function renderRings() {
 }
 
 /* ================= GPS ================= */
-let firstFix = true;
+let firstFix = true, geoId = null, geoRetry = null, geoDenied = false, geoErrShown = 0, geoStarted = false;
 function startGeo() {
   if (!('geolocation' in navigator)) return toast('Dieses Gerät bietet kein GPS an.');
-  navigator.geolocation.watchPosition(p => {
+  if (geoId != null) navigator.geolocation.clearWatch(geoId);
+  clearTimeout(geoRetry);
+  geoStarted = true;
+  geoId = navigator.geolocation.watchPosition(p => {
     const c = p.coords;
+    geoDenied = false;
     S.pos = { lat: c.latitude, lng: c.longitude, acc: c.accuracy, speed: c.speed, gpsH: c.heading };
     renderSelf();
-    if (firstFix) { map.setView([S.pos.lat, S.pos.lng], Math.max(map.getZoom(), 14)); firstFix = false; }
+    if (firstFix) { map.setView([S.pos.lat, S.pos.lng], Math.max(map.getZoom(), 14)); firstFix = false; $('#sheetGps').classList.remove('open'); }
     else if (S.follow) map.panTo([S.pos.lat, S.pos.lng], { animate: true });
     updateTarget(); updateTaskBar(); maybeRoute();
     schedulePos();
   }, e => {
-    const msg = { 1: 'Standortzugriff verweigert. Bitte in den Einstellungen erlauben.', 2: 'Standort nicht verfügbar.', 3: 'GPS-Zeitüberschreitung.' }[e.code] || e.message;
-    toast('📍 ' + msg);
-  }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 30000 });
+    if (e.code === 1) {
+      geoDenied = true;
+      if (geoId != null) navigator.geolocation.clearWatch(geoId);
+      geoId = null;
+      showGpsHelp();
+      return;
+    }
+    // Nicht verfügbar / Zeitüberschreitung: still weiter versuchen
+    if (!S.pos && Date.now() - geoErrShown > 30000) { geoErrShown = Date.now(); toast('📍 Suche GPS… (' + ({ 2: 'Standort nicht verfügbar', 3: 'Zeitüberschreitung' }[e.code] || e.message) + ')'); }
+    geoRetry = setTimeout(startGeo, 5000);
+  }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
 }
+function showGpsHelp() {
+  $('#gpsIos').classList.toggle('hidden', !isIOS);
+  $('#gpsAndroid').classList.toggle('hidden', isIOS);
+  openSheet('sheetGps');
+}
+$('#gpsRetry').onclick = () => { $('#sheetGps').classList.remove('open'); geoDenied = false; startGeo(); toast('📍 GPS wird erneut angefragt…'); };
 
 /* ================= Kompass ================= */
 let compassOn = false;
@@ -737,7 +755,7 @@ async function leaveRoom() {
 }
 function setConn(on) { $('#conn').classList.toggle('off', !on); }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') { if (wakeWanted) requestWake(); sendPos(); }
+  if (document.visibilityState === 'visible') { if (wakeWanted) requestWake(); if (geoStarted && !geoDenied) startGeo(); sendPos(); }
 });
 
 function onMsg(m) {
@@ -1205,7 +1223,7 @@ $('#compass').onclick = async () => {
   else map.setView(S.pos ? [S.pos.lat, S.pos.lng] : [CGN.lat, CGN.lng]);
 };
 $('#fabCenter').onclick = () => {
-  if (!S.pos) return toast('Noch keine GPS-Position.');
+  if (!S.pos) { if (geoDenied) return showGpsHelp(); startGeo(); return toast('📍 Suche GPS…'); }
   S.follow = true; $('#mFollow').checked = true;
   map.setView([S.pos.lat, S.pos.lng], Math.max(map.getZoom(), 15));
 };

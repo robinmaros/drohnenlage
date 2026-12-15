@@ -198,6 +198,27 @@
   <div id="userList"></div>
 </section>
 
+<section id="sheetGps" class="sheet">
+  <header><h2>📍 Kein Standortzugriff</h2><button class="close">✕</button></header>
+  <div id="gpsIos" class="gps-help">
+    <p>Das iPhone gibt den Standort nicht frei. So geht's:</p>
+    <ol>
+      <li><b>Einstellungen → Datenschutz &amp; Sicherheit → Ortungsdienste</b>: einschalten.</li>
+      <li>Dort unten <b>Safari-Websites</b> (bzw. den genutzten Browser) öffnen: <b>„Beim Verwenden der App“</b> wählen und <b>„Genauer Standort“</b> einschalten.</li>
+      <li>In Safari auf <b>„aA“</b> bzw. das Symbol links in der Adressleiste tippen → <b>Website-Einstellungen → Standort → Erlauben</b>.</li>
+      <li>App ganz schließen, neu öffnen und die Standortabfrage mit <b>„Erlauben“</b> bestätigen.</li>
+    </ol>
+  </div>
+  <div id="gpsAndroid" class="gps-help hidden">
+    <p>Der Browser darf den Standort nicht nutzen.</p>
+    <ol>
+      <li>Standort (GPS) am Handy einschalten.</li>
+      <li>Im Browser auf das Schloss-Symbol neben der Adresse tippen → <b>Berechtigungen → Standort → Zulassen</b>.</li>
+    </ol>
+  </div>
+  <button id="gpsRetry" class="primary">Erneut versuchen</button>
+</section>
+
 <section id="sheetMenu" class="sheet">
   <header><h2 id="menuTitle">Raum</h2><button class="close">✕</button></header>
   <div class="room-info">

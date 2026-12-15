@@ -187,3 +187,7 @@ details summary { cursor: pointer; font-weight: 600; margin: 12px 0 4px; }
 /* Dunkle Karte: nur Straßenkarten invertieren und Farbton zurückdrehen (Satellit und Zonen bleiben unverändert) */
 .dark-map .street-tiles { filter: invert(1) hue-rotate(180deg) brightness(.95) contrast(.9) saturate(.6); }
 .dark-map { background: #111827; }
+
+.gps-help ol { padding-left: 20px; margin: 8px 0 14px; line-height: 1.45; }
+.gps-help li { margin-bottom: 8px; }
+#gpsRetry { width: 100%; }
