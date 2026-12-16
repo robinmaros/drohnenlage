@@ -235,3 +235,25 @@ details summary { cursor: pointer; font-weight: 600; margin: 12px 0 4px; }
 .ret-group input[type=checkbox] { width: 20px; height: 20px; margin: 0; flex: none; }
 button.primary.danger { background: #b91c1c; }
 #sheetAkte textarea { display: block; width: 100%; margin-top: 4px; font: inherit; font-size: 16px; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; resize: vertical; }
+
+/* ---------- Adresssuche ---------- */
+#search { position: fixed; top: calc(8px + var(--st)); left: calc(8px + var(--sl)); right: calc(8px + var(--sr)); z-index: 1600; }
+@media (min-width: 700px) { #search { right: auto; width: 480px; } }
+.search-row { display: flex; gap: 8px; }
+#searchIn { flex: 1; min-width: 0; border-radius: 999px; padding: 10px 16px; background: rgba(17,26,46,.97); box-shadow: 0 6px 18px rgba(0,0,0,.45); }
+#searchList { margin-top: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 10px 30px rgba(0,0,0,.5); max-height: 60vh; overflow-y: auto; }
+#searchList:empty { display: none; }
+.s-item { display: flex; gap: 10px; align-items: center; width: 100%; text-align: left; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+.s-item:last-child { border-bottom: 0; }
+.s-item.active, .s-item:hover { background: var(--panel2); }
+.s-item .s-ico { font-size: 18px; flex: none; }
+.s-item .s-txt { flex: 1; min-width: 0; }
+.s-item .s-t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.s-item .s-s { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.s-item .s-d { font-size: 12px; color: var(--muted); flex: none; }
+.s-info { padding: 12px 14px; color: var(--muted); font-size: 14px; }
+.s-pin { font-size: 30px; line-height: 30px; filter: drop-shadow(0 2px 3px rgba(0,0,0,.6)); }
+body.searching #topbar { visibility: hidden; }
+body.searching #toasts { top: auto; bottom: calc(120px + var(--sb)); }
+#searchIn { background: #111a2e; -webkit-appearance: none; appearance: none; }
+#searchIn::-webkit-search-cancel-button { display: none; }

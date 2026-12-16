@@ -1836,6 +1836,121 @@ $('#retLater').onclick = () => { sessionStorage.setItem('retSnooze', Date.now() 
 $('#retBar').onclick = openRetention;
 $('#mRet').onclick = openRetention;
 
+/* ---------- Adresssuche mit Vorschlägen ----------
+   Vorschläge kommen von Photon (photon.komoot.io, OpenStreetMap-Daten). Übertragen wird nur der Suchtext
+   und der Kartenmittelpunkt (für Treffer in der Nähe) – keine Raumdaten, kein Standort. */
+const PHOTON = 'https://photon.komoot.io/api/';
+let srchTimer = null, srchCtl = null, srchRes = [], srchActive = -1, srchMarker = null;
+const S_ICON = { house: '🏠', street: '🛣', city: '🏙', town: '🏘', village: '🏘', district: '🏘', locality: '📍', county: '🗺', state: '🗺', country: '🗺' };
+function srchLabel(p) {
+  const street = [p.street, p.housenumber].filter(Boolean).join(' ');
+  const place = [p.postcode, p.city || p.town || p.village].filter(Boolean).join(' ');
+  let title = p.name || street || place || 'Treffer';
+  if (p.name && street && p.name !== street) title = `${p.name}, ${street}`;
+  const sub = [p.name || street ? place : '', p.district || p.locality, p.state && p.state !== (p.city || '') ? p.state : '', p.country && p.country !== 'Deutschland' ? p.country : '']
+    .filter(Boolean).filter((x, i, a) => a.indexOf(x) === i).join(', ');
+  return { title, sub };
+}
+function openSearch() {
+  $('#search').classList.remove('hidden');
+  document.body.classList.add('searching');
+  $('#searchIn').focus(); $('#searchIn').select();
+}
+function closeSearch() {
+  $('#search').classList.add('hidden'); $('#searchList').innerHTML = '';
+  document.body.classList.remove('searching');
+  if (srchCtl) srchCtl.abort();
+  $('#searchIn').blur();
+}
+function clearSearchPin() { if (srchMarker) map.removeLayer(srchMarker); srchMarker = null; }
+function renderSearch() {
+  $('#searchList').innerHTML = srchRes.map((r, i) => `<button class="s-item${i === srchActive ? ' active' : ''}" data-i="${i}" role="option">
+    <span class="s-ico">${r.icon}</span><span class="s-txt"><div class="s-t">${esc(r.title)}</div>${r.sub ? `<div class="s-s">${esc(r.sub)}</div>` : ''}</span>
+    ${S.pos ? `<span class="s-d">${fmtDist(dist(S.pos, r))}</span>` : ''}</button>`).join('');
+  $$('#searchList .s-item').forEach(b => b.onclick = () => pickSearch(srchRes[+b.dataset.i]));
+}
+const sInfo = t => { srchRes = []; srchActive = -1; $('#searchList').innerHTML = `<div class="s-info">${t}</div>`; };
+async function runSearch(q) {
+  // Koordinaten direkt eingegeben, z. B. "50.8659, 7.1427"
+  const m = q.match(/^\s*(-?\d{1,2}[.,]\d+)\s*[,; ]\s*(-?\d{1,3}[.,]\d+)\s*$/);
+  if (m) {
+    const lat = +m[1].replace(',', '.'), lng = +m[2].replace(',', '.');
+    if (Math.abs(lat) <= 90 && Math.abs(lng) <= 180) { srchRes = [{ lat, lng, title: `${lat.toFixed(5)}, ${lng.toFixed(5)}`, sub: 'Koordinaten', icon: '🎯' }]; srchActive = 0; return renderSearch(); }
+  }
+  if (srchCtl) srchCtl.abort();
+  srchCtl = new AbortController();
+  const c = map.getCenter();
+  const url = `${PHOTON}?q=${encodeURIComponent(q)}&lang=de&limit=7&lat=${c.lat.toFixed(3)}&lon=${c.lng.toFixed(3)}&zoom=11&location_bias_scale=0.4`;
+  if (!srchRes.length) sInfo('Suche…');
+  try {
+    const r = await fetch(url, { signal: srchCtl.signal });
+    if (!r.ok) throw new Error(r.status);
+    const j = await r.json();
+    srchRes = (j.features || []).map(f => {
+      const p = f.properties || {}, [lng, lat] = f.geometry.coordinates, l = srchLabel(p);
+      return { lat, lng, ...l, icon: S_ICON[p.type] || '📍', ext: p.extent, type: p.type };
+    });
+    // doppelte Treffer (gleicher Name, fast gleiche Stelle) entfernen
+    srchRes = srchRes.filter((r, i, a) => a.findIndex(x => x.title === r.title && dist(x, r) < 150) === i);
+    srchActive = srchRes.length ? 0 : -1;
+    if (srchRes.length) renderSearch(); else sInfo('Keine Treffer. Tipp: Straße und Ort angeben, z. B. „Heinrich-Steinmann-Str. 12 Köln“.');
+  } catch (e) {
+    if (e.name !== 'AbortError') sInfo('⚠️ Suche gerade nicht erreichbar. Internet prüfen.');
+  }
+}
+function pickSearch(r) {
+  if (!r) return;
+  closeSearch();
+  $('#searchIn').value = r.title;
+  S.follow = false; $('#mFollow').checked = false;
+  if (r.ext && r.type !== 'house' && r.type !== 'street') map.fitBounds([[r.ext[1], r.ext[0]], [r.ext[3], r.ext[2]]], { maxZoom: 16 });
+  else map.setView([r.lat, r.lng], Math.max(map.getZoom(), 17));
+  clearSearchPin();
+  const label = r.title.slice(0, 90);
+  srchMarker = L.marker([r.lat, r.lng], { zIndexOffset: 500, icon: L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 30], popupAnchor: [0, -28], html: '<div class="s-pin">📍</div>' }) })
+    .addTo(map)
+    .bindPopup(() => `<b>${esc(r.title)}</b>${r.sub ? `<br><span class="muted">${esc(r.sub)}</span>` : ''}${S.pos ? `<br>📏 ${fmtDist(dist(S.pos, r))} · Richtung ${fmtH(brg(S.pos, r))}` : ''}
+      <div class="pp-actions"><button data-act="assign" data-lat="${r.lat}" data-lng="${r.lng}" data-label="📍 ${esc(label)}">👤 Hinschicken</button>
+      <button data-act="srch-ping" data-lat="${r.lat}" data-lng="${r.lng}">🛸 Ping hier</button>
+      <button data-act="srch-place" data-lat="${r.lat}" data-lng="${r.lng}" data-label="${esc(r.title.slice(0, 60))}">📌 Als Ort speichern</button>
+      <button data-act="srch-clear">✕ Entfernen</button></div>`)
+    .openPopup();
+}
+$('#searchBtn').onclick = () => $('#search').classList.contains('hidden') ? openSearch() : closeSearch();
+$('#searchClose').onclick = closeSearch;
+$('#searchIn').addEventListener('input', e => {
+  const q = e.target.value.trim();
+  clearTimeout(srchTimer);
+  if (q.length < 3) { srchRes = []; $('#searchList').innerHTML = ''; return; }
+  srchTimer = setTimeout(() => runSearch(q), 300);
+});
+$('#searchIn').addEventListener('keydown', e => {
+  if (e.key === 'Escape') return closeSearch();
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    if (!srchRes.length) return;
+    e.preventDefault(); srchActive = (srchActive + (e.key === 'ArrowDown' ? 1 : -1) + srchRes.length) % srchRes.length; renderSearch();
+  }
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    if (srchRes.length) pickSearch(srchRes[Math.max(0, srchActive)]);
+    else { clearTimeout(srchTimer); const q = e.target.value.trim(); if (q.length >= 2) runSearch(q); }
+  }
+});
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act^="srch-"]'); if (!b) return;
+  const at = { lat: +b.dataset.lat, lng: +b.dataset.lng };
+  if (b.dataset.act === 'srch-clear') clearSearchPin();
+  if (b.dataset.act === 'srch-ping') { map.closePopup(); openPingSheet(at); }
+  if (b.dataset.act === 'srch-place') {
+    const name = prompt('Name des Ortes:', b.dataset.label || '');
+    if (!name || !name.trim()) return;
+    send({ t: 'place:add', ...at, name: name.trim().slice(0, 60) });
+    if (!map.hasLayer(lyr.places)) lyr.places.addTo(map);
+    clearSearchPin();
+    toast(`📌 Ort „${name.trim()}“ gespeichert`);
+  }
+});
+
 /* ---------- Menü ---------- */
 $('#menuBtn').onclick = () => openSheet('sheetMenu');
 $('#mShare').onclick = async () => {

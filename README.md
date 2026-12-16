@@ -25,6 +25,8 @@ und lässt sich zum Startbildschirm hinzufügen.
 - **Peilung** per Kamera mit Fadenkreuz. Aus zwei Peilungen werden Position und grob die Flughöhe berechnet (Kreuzpeilung).
 - **Person hinschicken:** Straßenroute mit Fahrzeit, Navigation mit Google Maps oder Apple Karten
 - **Ziel:** Entfernung und Richtungspfeil zu einem Ping
+- **Adresssuche** 🔍 mit Vorschlägen beim Tippen (auch Koordinaten). Treffer als Ort speichern, Ping setzen oder
+  jemanden hinschicken. Suchdienst: Photon (photon.komoot.io, OpenStreetMap). Übertragen wird nur der Suchtext.
 - **Kilometerringe:** frei oder automatisch, z. B. um den Flughafen oder die neueste Drohnensichtung
 - **Orte:** dauerhafte, unauffällige Markierungen, z. B. Tore oder Sammelpunkte
 - **Zeichnen:** Linien und Flächen, z. B. Sektoren oder Absperrungen

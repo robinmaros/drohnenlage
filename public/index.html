@@ -27,8 +27,18 @@
     <span class="muted">·</span>
     <span id="userCount">0</span>&nbsp;👤
   </button>
+  <button id="searchBtn" class="icon-btn" title="Adresse suchen">🔍</button>
   <button id="menuBtn" class="icon-btn" title="Menü">☰</button>
 </header>
+
+<!-- Adresssuche -->
+<div id="search" class="hidden" role="search">
+  <div class="search-row">
+    <input id="searchIn" type="search" placeholder="Adresse, Straße oder Ort…" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search" aria-label="Adresse suchen">
+    <button id="searchClose" class="icon-btn" title="Suche schließen">✕</button>
+  </div>
+  <div id="searchList" role="listbox"></div>
+</div>
 
 <div id="taskBar" class="hidden">
   <div id="taskText"></div>
