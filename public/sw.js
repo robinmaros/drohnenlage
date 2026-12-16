@@ -1,7 +1,9 @@
 // Service Worker: hält die App-Dateien offline bereit (Netz zuerst, Cache als Rückfall).
-const CACHE = 'drohnenlage-v16';
+const CACHE = 'drohnenlage-v17';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png',
-  'vendor/leaflet/leaflet.css', 'vendor/leaflet/leaflet.js', 'vendor/firebase.js', 'config.js'];
+  'vendor/leaflet/leaflet.css', 'vendor/leaflet/leaflet.js', 'vendor/firebase.js', 'config.js',
+  'vendor/fonts/oswald-latin-600-normal.woff2', 'vendor/fonts/oswald-latin-700-normal.woff2', 'vendor/fonts/inter-latin-wght-normal.woff2',
+  'vendor/fonts/jetbrains-mono-latin-500-normal.woff2', 'vendor/fonts/jetbrains-mono-latin-700-normal.woff2', 'vendor/keepawake.mp4'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== CACHE).map(k => caches.delete(k)))).then(() => self.clients.claim()));

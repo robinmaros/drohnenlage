@@ -19,7 +19,9 @@ und lässt sich zum Startbildschirm hinzufügen.
 - **Live-Standorte** aller Teilnehmer mit **Blickrichtung**
 - **Kompass** mit Gradzahl
 - **Pings:** 🛸 Drohne, 🎮 Pilot, ❓ Verdacht, 🚩 Posten, ℹ️ Info
-  - Alarm (Ton und Vibration) bei Drohne und Pilot
+  - Alarm bei Drohne und Pilot: roter Balken mit Entfernung und Richtung („Zeigen“ springt hin), roter Bildschirmrand, Ton und Vibration (Vibration nur Android; iPhones unterstützen das im Browser nicht)
+  - Einsatzuhr: dezente Anzeige „Lage seit …“ ab der ersten Sichtung; Lagebeginn und Zeit bis zum ersten Auftrag stehen in der E-Akte
+  - Bildschirm bleibt an, solange die App offen ist (abschaltbar im Menü)
   - Sichtungszeit wird auf der Karte angezeigt
   - Pings verschieben, mit gestrichelter Pfeilspur und Uhrzeiten
 - **Peilung** per Kamera mit Fadenkreuz. Aus zwei Peilungen werden Position und grob die Flughöhe berechnet (Kreuzpeilung).
@@ -35,3 +37,5 @@ und lässt sich zum Startbildschirm hinzufügen.
 - **Admin:** alle Räume sehen, ohne Passwort beitreten, Räume löschen, Mitglieder entfernen
 - **Routen und Wegspur** der anderen, im Menü ein- und ausschaltbar
 - **Am PC:** Chat und Teilnehmer als Seitenleiste neben der Karte, einzeln minimierbar
+
+Schriften: Oswald, Inter und JetBrains Mono (SIL Open Font License, siehe `public/vendor/fonts/`), lokal eingebunden – kein Abruf bei Google.

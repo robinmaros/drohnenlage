@@ -85,7 +85,7 @@ let audio;
 function unlockAudio() { try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch {} }
 function alarm() {
   if (!S.sound) return;
-  try { navigator.vibrate && navigator.vibrate([300, 120, 300, 120, 300]); } catch {}
+  try { navigator.vibrate && navigator.vibrate([400, 150, 400, 150, 800]); } catch {}
   if (!audio) return;
   const t = audio.currentTime, o = audio.createOscillator(), g = audio.createGain();
   o.type = 'square'; g.gain.value = 0.12; o.connect(g).connect(audio.destination);
@@ -144,7 +144,7 @@ function userIcon(name, color, heading, cls, unit) {
        <line x1="50" y1="50" x2="50" y2="2" stroke="${color}" stroke-width="1.5" stroke-dasharray="3 2"/></svg>`;
   return L.divIcon({
     className: 'um-icon', iconSize: [120, 120], iconAnchor: [60, 60],
-    html: `<div class="um ${cls}">${cone}<div class="dot${un ? ' unit' : ''}" style="background:${un ? '#0b1220' : color};border-color:${un ? color : '#fff'}">${un ? un.emoji : ''}</div><div class="lbl">${esc(name)}</div></div>`,
+    html: `<div class="um ${cls}">${cone}<div class="dot${un ? ' unit' : ''}" style="background:${un ? '#0A0F0D' : color};border-color:${un ? color : '#fff'}">${un ? un.emoji : ''}</div><div class="lbl">${esc(name)}</div></div>`,
   });
 }
 
@@ -243,10 +243,59 @@ function addPing(p, fresh) {
   renderTrack(p);
   if (fresh && ALERT_KINDS.includes(p.kind)) {
     const k = KINDS[p.kind];
-    if (p.by !== S.me.id) { toast(`${k.emoji} ${k.label} gesichtet von ${p.name}${S.pos ? ' – ' + fmtDist(dist(S.pos, p)) : ''}`, true); alarm(); }
+    if (p.by !== S.me.id) { showAlarm(p); alarm(); }
     renderRings();
   }
 }
+/* Drohnenalarm: roter Balken zum Antippen + roter Bildschirmrand (funktioniert auch ohne Vibration, z. B. iPhone) */
+let alarmTimer = 0, alarmPing = null;
+function showAlarm(p) {
+  const k = KINDS[p.kind] || KINDS.info, bar = $('#alarmBar');
+  alarmPing = p.id;
+  bar.querySelector('.a-ico').textContent = k.emoji;
+  bar.querySelector('.a-t').textContent = `${k.label} gemeldet`;
+  bar.querySelector('.a-s').textContent = [S.pos ? `${fmtDist(dist(S.pos, p))} ${card(brg(S.pos, p))}` : '', `von ${p.name || '?'}`, fmtTime(seenOf(p))].filter(Boolean).join(' · ');
+  bar.classList.remove('hidden'); document.body.classList.add('alarming');
+  const f = $('#flash'); f.classList.remove('on'); void f.offsetWidth; f.classList.add('on');
+  clearTimeout(alarmTimer); alarmTimer = setTimeout(hideAlarm, 20e3);
+}
+function hideAlarm() { $('#alarmBar').classList.add('hidden'); document.body.classList.remove('alarming'); clearTimeout(alarmTimer); }
+$('#alarmBar .a-go').onclick = () => {
+  const p = S.pings.get(alarmPing), m = markers.pings.get(alarmPing);
+  hideAlarm();
+  if (!p || !m) return;
+  S.follow = false; const mf = $('#mFollow'); if (mf) mf.checked = false;
+  map.flyTo([p.lat, p.lng], Math.max(map.getZoom(), 16), { duration: .6 });
+  setTimeout(() => m.openPopup(), 650);
+};
+$('#alarmClose').onclick = hideAlarm;
+
+/* Einsatzuhr: Zeit seit der ersten Sichtung der laufenden Lage (Lücke > 2 h = neue Lage, 3 h ohne Meldung = Uhr aus) */
+function lageStart() {
+  const ev = [];
+  for (const p of S.pings.values()) {
+    if (!ALERT_KINDS.includes(p.kind)) continue;
+    ev.push((p.track && p.track[0] && p.track[0].t) || seenOf(p), seenOf(p));
+  }
+  if (!ev.length) return null;
+  ev.sort((a, b) => a - b);
+  if (now() - ev[ev.length - 1] > 3 * 3600e3) return null;
+  let start = ev[ev.length - 1];
+  for (let i = ev.length - 2; i >= 0; i--) { if (start - ev[i] > 2 * 3600e3) break; start = ev[i]; }
+  return start;
+}
+function fmtClock(ms) {
+  const t = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(t / 3600), m = Math.floor(t / 60) % 60, sec = t % 60, z = n => String(n).padStart(2, '0');
+  return h ? `${h}:${z(m)}:${z(sec)}` : `${z(m)}:${z(sec)}`;
+}
+function tickClock() {
+  const el = $('#clock'); if (!el) return;
+  const st = S.room ? lageStart() : null;
+  el.classList.toggle('hidden', !st);
+  if (st) { el.textContent = '⏱ ' + fmtClock(now() - st); el.title = `Lage seit ${fmtTime(st)} (erste Sichtung)`; }
+}
+setInterval(tickClock, 1000);
+
 function updPing(p, fresh) {
   const prev = S.pings.get(p.id);
   if (!prev) return addPing(p, false);
@@ -1692,6 +1741,14 @@ async function buildAkte() {
 <table class="kv">
 <tr><th>Einsatz-Nr. / Aktenzeichen</th><td>${esc(opt.nr) || '–'}</td></tr>
 <tr><th>Einsatzzeitraum</th><td>${fmtDT(from)} – ${fmtDT(to)}</td></tr>
+${(() => {
+  const al = pings.filter(p => ALERT_KINDS.includes(p.kind));
+  if (!al.length) return '';
+  const first = firstSeen(al[0]), last = Math.max(...al.map(seenOf));
+  const t1 = a.tasks.map(t => t.ts).filter(t => t >= first).sort((x, y) => x - y)[0];
+  return `<tr><th>Erste Sichtung</th><td>${fmtDT(first)}${last - first > 30e3 ? ` · Lagedauer bis letzte Meldung ${fmtClock(last - first)}` : ''}</td></tr>`
+    + (t1 ? `<tr><th>Erster Auftrag</th><td>${fmtDT(t1)} · ${fmtClock(t1 - first)} nach erster Sichtung</td></tr>` : '');
+})()}
 <tr><th>Erstellt</th><td>${fmtDT(created)} von ${esc(opt.by)}</td></tr>
 <tr><th>Übertragung</th><td>${R.ck ? 'Ende-zu-Ende-verschlüsselt (AES-256-GCM)' : 'Unverschlüsselter Raum (alt)'}</td></tr>
 </table></header>
@@ -1976,15 +2033,50 @@ $('#mLeave').onclick = () => {
   leaveRoom().finally(() => { location.href = location.pathname; });
 };
 // Bildschirm anlassen (Wake Lock)
-let wakeLock = null, wakeWanted = store.get('wake', true);
+// Erst die Wake-Lock-Schnittstelle; wo sie fehlt oder scheitert (ältere iPhones), ein stummes Mini-Video in Schleife.
+// Nach jedem Antippen und bei Rückkehr in die App wird die Sperre erneut angefordert.
+let wakeLock = null, wakeVideo = null, wakeWanted = store.get('wake', true), wakeBusy = false;
+function wakeState(ok) {
+  const el = $('#wakeState'); if (!el) return;
+  el.textContent = !wakeWanted ? '' : ok ? '✓ aktiv – das Display geht nicht aus.' : '⚠ Dieses Gerät erlaubt das nicht. Bitte in den Handy-Einstellungen die automatische Sperre verlängern.';
+}
+const wakeOn = () => (wakeLock && !wakeLock.released) || (wakeVideo && !wakeVideo.paused);
 async function requestWake() {
-  try { if ('wakeLock' in navigator) { wakeLock = await navigator.wakeLock.request('screen'); } } catch {}
+  if (!wakeWanted || wakeBusy || document.visibilityState !== 'visible' || wakeOn()) return wakeState(wakeOn());
+  wakeBusy = true;
+  try {
+    if ('wakeLock' in navigator) {
+      try {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => { wakeLock = null; setTimeout(requestWake, 1500); });
+        return wakeState(true);
+      } catch {}
+    }
+    try {
+      if (!wakeVideo) {
+        wakeVideo = document.createElement('video');
+        wakeVideo.muted = true; wakeVideo.loop = true; wakeVideo.playsInline = true;
+        wakeVideo.setAttribute('playsinline', ''); wakeVideo.setAttribute('muted', '');
+        wakeVideo.src = 'vendor/keepawake.mp4';
+        wakeVideo.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01;pointer-events:none;z-index:-1';
+        document.body.append(wakeVideo);
+      }
+      await wakeVideo.play();
+      wakeState(true);
+    } catch { wakeState(false); }
+  } finally { wakeBusy = false; }
+}
+function releaseWake() {
+  if (wakeLock) { const l = wakeLock; wakeLock = null; l.release().catch(() => {}); }
+  if (wakeVideo) wakeVideo.pause();
+  wakeState(false);
 }
 $('#mWake').checked = wakeWanted;
 $('#mWake').onchange = e => {
   wakeWanted = e.target.checked; store.set('wake', wakeWanted);
-  if (wakeWanted) requestWake(); else if (wakeLock) { wakeLock.release(); wakeLock = null; }
+  if (wakeWanted) requestWake(); else releaseWake();
 };
+document.addEventListener('pointerdown', () => { if (wakeWanted && !wakeOn()) requestWake(); }, { passive: true });
 document.addEventListener('click', function once() { if (wakeWanted) requestWake(); unlockAudio(); document.removeEventListener('click', once); });
 
 /* ================= Start ================= */

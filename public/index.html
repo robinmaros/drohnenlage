@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
-<meta name="theme-color" content="#0b1220">
+<meta name="theme-color" content="#0A0F0D">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -26,6 +26,7 @@
     <span id="roomName">–</span>
     <span class="muted">·</span>
     <span id="userCount">0</span>&nbsp;👤
+    <span id="clock" class="hidden" title="Lage seit erster Sichtung"></span>
   </button>
   <button id="searchBtn" class="icon-btn" title="Adresse suchen">🔍</button>
   <button id="menuBtn" class="icon-btn" title="Menü">☰</button>
@@ -46,6 +47,9 @@
 </div>
 
 <button id="retBar" class="hidden">🗑 <span id="retBarText"></span> – prüfen</button>
+
+<div id="alarmBar" class="hidden" role="alert"><span class="a-ico"></span><span class="a-txt"><div class="a-t"></div><div class="a-s"></div></span><button class="a-go">Zeigen</button><button id="alarmClose" title="Schließen">✕</button></div>
+<div id="flash"></div>
 
 <div id="banner" class="hidden"><span id="bannerText"></span><button id="bannerClose">✕</button></div>
 
@@ -78,7 +82,7 @@
 <!-- Anmeldung (Zugangssperre) -->
 <section id="login" class="overlay">
   <div class="card">
-    <div class="logo"><img src="icon.svg" alt=""><h1>Drohnenlage</h1></div>
+    <div class="logo"><img src="icon.svg" alt=""><div><span class="kicker">Drohnenabwehr · Lagekarte</span><h1>Drohnenlage</h1></div></div>
     <p class="muted small">Zugang nur für berechtigte Einsatzkräfte.</p>
     <div id="loginForm" class="hidden">
       <label>Benutzername<input id="lUser" maxlength="40" autocomplete="username" autocapitalize="characters" autocorrect="off" spellcheck="false"></label>
@@ -93,10 +97,10 @@
 <!-- Beitreten -->
 <section id="join" class="overlay">
   <div class="card">
-    <div class="logo"><img src="icon.svg" alt=""><h1>Drohnenlage</h1></div>
+    <div class="logo"><img src="icon.svg" alt=""><div><span class="kicker">Drohnenabwehr · Lagekarte</span><h1>Drohnenlage</h1></div></div>
     <p class="muted small">Lagekarte für die Koordination bei Drohnensichtungen.</p>
     <label>Dein Name / Rufname<input id="jName" maxlength="30" autocomplete="nickname" placeholder="z. B. Team Nord 1"></label>
-    <div class="muted small" style="margin-top:4px">Deine Einheit</div>
+    <div class="muted small lbl-mono" style="margin-top:10px">Deine Einheit</div>
     <div id="jUnit" class="units"></div>
     <div class="tabs">
       <button class="tab active" data-tab="join">Raum beitreten</button>
@@ -278,7 +282,8 @@
     <button id="mShare" class="secondary">🔗 Einladungslink teilen</button>
     <label>Meine Einheit<select id="mUnit"></select></label>
     <label>Kartendarstellung<select id="mDark"><option value="auto">🌓 Automatisch (wie Handy)</option><option value="light">☀️ Hell</option><option value="dark">🌙 Dunkel</option></select></label>
-    <label class="check"><input id="mWake" type="checkbox"> Bildschirm anlassen</label>
+    <label class="check"><input id="mWake" type="checkbox"> Bildschirm anlassen (empfohlen)</label>
+    <div id="wakeState" class="muted tiny"></div>
     <label class="check"><input id="mFollow" type="checkbox" checked> Karte folgt meiner Position</label>
     <label class="check"><input id="mRoutes" type="checkbox" checked> Routen der anderen anzeigen</label>
     <label class="check"><input id="mTrails" type="checkbox"> Wegspur der anderen (letzte 30 Min.)</label>
