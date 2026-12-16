@@ -2,3 +2,4 @@ node_modules
 data
 *.zip
 *-debug.log
+public/flugplan/board.json

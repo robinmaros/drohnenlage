@@ -39,3 +39,15 @@ und lässt sich zum Startbildschirm hinzufügen.
 - **Am PC:** Chat und Teilnehmer als Seitenleiste neben der Karte, einzeln minimierbar
 
 Schriften: Oswald, Inter und JetBrains Mono (SIL Open Font License, siehe `public/vendor/fonts/`), lokal eingebunden – kein Abruf bei Google.
+
+## Flugplan CGN (zweite App)
+
+Unter `…/drohnenlage/flugplan/` läuft eine eigene Live-Anzeige der Ankünfte und Abflüge am Flughafen Köln/Bonn:
+umschaltbar zwischen **Nicht-Schengen**, **Schengen** und **Alle**, mit Flugnummer, Herkunfts- bzw. Zielland,
+Planzeit, erwarteter oder tatsächlicher Zeit, Status, Halle, Schichtfilter und Suche. Lässt sich als App zum Startbildschirm hinzufügen.
+
+- Daten: Der Workflow `.github/workflows/pages.yml` ruft etwa alle 10 Minuten die Tafel (koeln.de) ab
+  (`tools/flugplan/scrape.mjs`) und veröffentlicht sie als `flugplan/board.json`. Die Seite lädt diese Datei jede Minute neu.
+- Gelandete bzw. gestartete Flüge, die von der Tafel verschwinden, bleiben bis zu 12 Stunden sichtbar.
+- Schlägt ein Abruf fehl, bleibt der letzte Stand stehen und die Seite warnt ab 45 Minuten Alter deutlich.
+- Parser testen: `node tools/flugplan/test.mjs`

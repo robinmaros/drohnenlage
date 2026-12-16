@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#060b16">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Flugplan CGN">
+<title>Flugplan CGN</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../icon-180.png">
+<link rel="stylesheet" href="flugplan.css">
+</head>
+<body class="mode-ein">
+<div class="sky" aria-hidden="true"><i class="a1"></i><i class="a2"></i><i class="a3"></i></div>
+<div class="runway" aria-hidden="true"><div class="rw"><i class="edge l"></i><i class="edge r"></i><i class="ctr"></i><i class="thr"></i><i class="rabbit"></i></div></div>
+
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <span class="code">CGN</span>
+      <span class="sub">Flugplan live</span>
+      <span class="zone-badge" id="zone-badge" hidden>Schengen</span>
+    </div>
+    <div class="top-r">
+      <span class="clock" id="clock">--:--</span>
+      <span class="fresh" id="fresh"><i></i><span id="fresh-text">Lade Daten …</span><span class="nx" id="next-up"></span></span>
+      <div class="menu-wrap">
+        <button class="icon-btn" id="menu-btn" type="button" aria-haspopup="true" aria-expanded="false" aria-label="Menü">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm7 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4zm7 0a2 2 0 1 1 0 4 2 2 0 0 1 0-4z"/></svg>
+        </button>
+        <div class="pop" id="menu" hidden>
+          <button type="button" id="m-refresh"><span>Jetzt neu laden</span><span class="val" id="m-refresh-val"></span></button>
+          <button type="button" id="m-de"><span>Inlandsflüge (DE) bei Schengen</span><span class="val" id="m-de-val">aus</span></button>
+          <button type="button" id="m-classic"><span>Schlichte Ansicht</span><span class="val" id="m-classic-val">aus</span></button>
+          <button type="button" id="m-fs"><span>Vollbild</span><span class="val" id="m-fs-val">aus</span></button>
+          <div class="sep"></div>
+          <button type="button" id="m-gates"><span>Schalter &amp; Gates (Flughafen-Seite)</span><span class="val">↗</span></button>
+        </div>
+      </div>
+    </div>
+  </header>
+  <p class="hint" id="fs-hint" hidden></p>
+  <div class="banner" id="banner" hidden></div>
+
+  <section class="lage glass" aria-live="polite">
+    <div class="ring" id="ring">
+      <svg viewBox="0 0 176 176" aria-hidden="true">
+        <circle class="track" cx="88" cy="88" r="76"></circle>
+        <circle class="path" cx="88" cy="88" r="64"></circle>
+        <line class="tick" x1="88" y1="4" x2="88" y2="12"></line>
+        <line class="tick" x1="172" y1="88" x2="164" y2="88"></line>
+        <line class="tick" x1="88" y1="172" x2="88" y2="164"></line>
+        <line class="tick" x1="4" y1="88" x2="12" y2="88"></line>
+        <circle class="arc" id="ring-arc" cx="88" cy="88" r="76" transform="rotate(-90 88 88)" stroke-dasharray="477.5" stroke-dashoffset="477.5"></circle>
+        <g transform="translate(88 12)"><rect class="rwy" x="-16" y="-3" width="32" height="6" rx="1.5"></rect><rect class="rwy-l" x="-14" y="-1" width="4" height="2"></rect><rect class="rwy-l" x="-3" y="-1" width="6" height="2"></rect><rect class="rwy-l" x="10" y="-1" width="4" height="2"></rect></g>
+        <g id="ring-ac" class="ac"><path transform="translate(-12 -12)" d="M21 16v-2l-8-5V3.5C13 2.67 12.33 2 11.5 2S10 2.67 10 3.5V9l-8 5v2l8-2.5V19l-2 1.5V22l3.5-1 3.5 1v-1.5L13 19v-5.5l8 2.5z"></path></g>
+      </svg>
+      <div class="ring-in"><span class="ring-num" id="ring-num">–</span><span class="ring-unit" id="ring-unit"></span></div>
+    </div>
+    <div class="lage-main">
+      <div class="lbl" id="lage-lbl">Nächste Einreise · Landung</div>
+      <div class="lage-city" id="lage-city"><span class="empty">Daten werden geladen</span></div>
+      <div class="lage-meta" id="lage-meta"></div>
+      <div class="nexts" id="nexts"></div>
+    </div>
+    <div class="landed" id="landed" hidden><span class="k">Gerade gelandet</span><span class="ago" id="landed-ago"></span><span class="info" id="landed-info"></span></div>
+  </section>
+
+  <nav class="bar" aria-label="Ansicht, Flüge und Schicht">
+    <div class="tabs glass" role="group" aria-label="Richtung">
+      <button type="button" class="tab" data-mode="ein" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 19h19v2h-19v-2zm7.18-5.73 4.35 1.16 5.31 1.42c.8.21 1.62-.26 1.84-1.06.21-.8-.26-1.62-1.06-1.84l-5.31-1.42-2.76-9.02L10.12 2v8.28L5.15 8.95l-.93-2.32-1.45-.39v5.17l1.6.43 5.31 1.43z"/></svg>Ankunft<span class="n" id="n-ein">–</span></button>
+      <button type="button" class="tab" data-mode="aus" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 19h19v2h-19v-2zm19.57-9.36c-.21-.8-1.04-1.28-1.84-1.06L14.92 10l-6.9-6.43-1.93.51 4.14 7.17-4.97 1.33-1.97-1.54-1.45.39 1.82 3.16.77 1.33 1.6-.43 5.31-1.42 4.35-1.16L21 11.49c.81-.23 1.28-1.05 1.07-1.85z"/></svg>Abflug<span class="n" id="n-aus">–</span></button>
+      <button type="button" class="tab" data-mode="both" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h8v16H3V4zm10 0h8v16h-8V4z"/></svg>Beide</button>
+    </div>
+    <div class="zone glass" role="group" aria-label="Flüge">
+      <button type="button" class="zbtn" data-zone="ns" aria-pressed="true">Nicht-Schengen</button>
+      <button type="button" class="zbtn" data-zone="sch" aria-pressed="false">Schengen</button>
+      <button type="button" class="zbtn" data-zone="all" aria-pressed="false">Alle</button>
+    </div>
+    <div class="shift-wrap">
+      <button type="button" class="shift-chip" id="shift-btn" aria-haspopup="true" aria-expanded="false"><b id="shift-name">–</b><span id="shift-time"></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7.4 8.6 12 13.2l4.6-4.6L18 10l-6 6-6-6z"/></svg></button>
+      <div class="pop shift-pop" id="shift-pop" hidden></div>
+    </div>
+    <input class="search" id="search" type="search" placeholder="Flug, Stadt, Land …" aria-label="Suchen" autocomplete="off">
+    <span class="bar-info" id="bar-info"></span>
+  </nav>
+
+  <section class="cols">
+    <div class="col ein">
+      <div class="col-head glass"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 19h19v2h-19v-2zm7.18-5.73 4.35 1.16 5.31 1.42c.8.21 1.62-.26 1.84-1.06.21-.8-.26-1.62-1.06-1.84l-5.31-1.42-2.76-9.02L10.12 2v8.28L5.15 8.95l-.93-2.32-1.45-.39v5.17l1.6.43 5.31 1.43z"/></svg>Ankunft</h2><span class="cnt" id="h-ein"></span></div>
+      <div class="list" id="list-ein"><div class="none">Daten werden geladen</div></div>
+    </div>
+    <div class="col aus">
+      <div class="col-head glass"><h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 19h19v2h-19v-2zm19.57-9.36c-.21-.8-1.04-1.28-1.84-1.06L14.92 10l-6.9-6.43-1.93.51 4.14 7.17-4.97 1.33-1.97-1.54-1.45.39 1.82 3.16.77 1.33 1.6-.43 5.31-1.42 4.35-1.16L21 11.49c.81-.23 1.28-1.05 1.07-1.85z"/></svg>Abflug</h2><span class="cnt" id="h-aus"></span></div>
+      <div class="list" id="list-aus"><div class="none">Daten werden geladen</div></div>
+    </div>
+  </section>
+
+  <footer class="foot">
+    <span><b>Ohne Gewähr.</b> Quelle: <span id="src">Tafel Flughafen Köln/Bonn (koeln.de)</span>, Abruf etwa alle 10 Minuten. Maßgeblich sind die dienstlichen Systeme.</span>
+    <span class="sig">Erstellt von R. Marosvary</span>
+  </footer>
+</div>
+<script src="flugplan.js"></script>
+</body>
+</html>
