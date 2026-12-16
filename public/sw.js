@@ -1,5 +1,5 @@
 // Service Worker: hält die App-Dateien offline bereit (Netz zuerst, Cache als Rückfall).
-const CACHE = 'drohnenlage-v17';
+const CACHE = 'drohnenlage-v18';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon.svg', 'icon-192.png',
   'vendor/leaflet/leaflet.css', 'vendor/leaflet/leaflet.js', 'vendor/firebase.js', 'config.js',
   'vendor/fonts/oswald-latin-600-normal.woff2', 'vendor/fonts/oswald-latin-700-normal.woff2', 'vendor/fonts/inter-latin-wght-normal.woff2',

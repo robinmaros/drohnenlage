@@ -2081,11 +2081,31 @@ document.addEventListener('click', function once() { if (wakeWanted) requestWake
 
 /* ================= Start ================= */
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => r.update()).catch(() => {});
-  // Neue Version aktiv geworden -> einmal neu laden, damit alle Dateien zusammenpassen
+  // Selbst-Update: regelmäßig und beim Zurückkehren in die App nach einer neuen Version fragen.
+  // Neu geladen wird erst in einem ruhigen Moment (nichts offen, nichts getippt); der Raum wird danach automatisch wieder betreten.
+  let swReg = null, lastCheck = 0;
+  const checkUpdate = () => { if (swReg && Date.now() - lastCheck > 60e3) { lastCheck = Date.now(); swReg.update().catch(() => {}); } };
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => { swReg = r; checkUpdate(); }).catch(() => {});
+  setInterval(checkUpdate, 5 * 60e3);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
+  const busy = () => {
+    const ae = document.activeElement;
+    if (ae && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName) && ae.value) return true;
+    if (S.pickMode || S.moveId) return true;
+    if (document.querySelector('.sheet.open:not(.docked), #aim:not(.hidden), #search:not(.hidden), #alarmBar:not(.hidden), .leaflet-popup')) return true;
+    return false;
+  };
   let reloaded = false;
   const hadController = !!navigator.serviceWorker.controller;
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController && !reloaded) { reloaded = true; location.reload(); } });
+  const reloadWhenCalm = () => {
+    if (reloaded) return;
+    if (busy() && document.visibilityState === 'visible') return setTimeout(reloadWhenCalm, 3000);
+    reloaded = true;
+    try { sessionStorage.setItem('updated', '1'); } catch {}
+    location.reload();
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadController) reloadWhenCalm(); });
+  try { if (sessionStorage.getItem('updated')) { sessionStorage.removeItem('updated'); setTimeout(() => toast('✓ App wurde automatisch aktualisiert'), 2500); } } catch {}
 }
 setConn(false);
 startGate();
