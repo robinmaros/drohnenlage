@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>PoE2 Build Overlay</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body class="panel">
+<header>
+  <div class="title"><strong id="sum">Build Overlay</strong><span id="sub"></span></div>
+  <button id="hide" class="icon" aria-label="Ausblenden" title="Ausblenden">✕</button>
+</header>
+<nav id="tabs" role="tablist">
+  <button role="tab" data-tab="build">Build</button>
+  <button role="tab" data-tab="tree">Skilltree</button>
+  <button role="tab" data-tab="gear">Ausrüstung</button>
+  <button role="tab" data-tab="loot">Loot</button>
+  <button role="tab" data-tab="opts">Optionen</button>
+</nav>
+<main>
+  <section id="build"></section>
+  <section id="tree" hidden></section>
+  <section id="gear" hidden></section>
+  <section id="loot" hidden></section>
+  <section id="opts" hidden></section>
+</main>
+<div id="note" role="status" hidden></div>
+<script src="ui.js"></script>
+<script src="treeview.js"></script>
+<script src="panel.js"></script>
+</body>
+</html>

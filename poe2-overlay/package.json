@@ -1,0 +1,63 @@
+{
+  "name": "poe2-build-overlay",
+  "productName": "PoE2 Build Overlay",
+  "version": "1.0.0",
+  "description": "Build-Berater, Ausrüstungs-Check, Skilltree-Planer und Loot-Scan für Path of Exile 2",
+  "author": "PoE2 Build Overlay",
+  "license": "MIT",
+  "private": true,
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.js",
+    "build": "electron-builder --win --x64"
+  },
+  "dependencies": {
+    "@tesseract.js-data/deu": "^1.0.0",
+    "@tesseract.js-data/eng": "^1.0.0",
+    "tesseract.js": "^7.0.0",
+    "uiohook-napi": "^1.5.5"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "poe2.build.overlay",
+    "productName": "PoE2 Build Overlay",
+    "asar": false,
+    "npmRebuild": false,
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**",
+      "gamedata/**",
+      "LICENSES.md",
+      "node_modules/**",
+      "!node_modules/@tesseract.js-data/*/4.0.0/**",
+      "!node_modules/@tesseract.js-data/*/4.0.0_best/**",
+      "!node_modules/@tesseract.js-data/*/4.0.0_fast/**",
+      "!node_modules/@tesseract.js-data/*/3*/**",
+      "!node_modules/uiohook-napi/prebuilds/!(win32-x64)/**",
+      "!node_modules/uiohook-napi/libuiohook/**",
+      "!node_modules/uiohook-napi/src/**"
+    ],
+    "electronLanguages": [
+      "de",
+      "en-US"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "zip",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "signAndEditExecutable": false
+    },
+    "artifactName": "PoE2-Build-Overlay-${version}-win-x64.${ext}"
+  }
+}
