@@ -1,0 +1,23 @@
+// Ablauf einer Aufnahme: Hand im Bild, drei Pfeile, herausziehen, Lichtwechsel.
+import test from 'node:test'; import assert from 'node:assert/strict';
+import { camera, scene } from './render.mjs';
+import { Watcher, rescale } from '../../public/dart/vision.js';
+import { centerOf, label, fieldAt } from '../../public/dart/board.js';
+const W = 960, H = 540;
+const scaled = (img, size) => { // Flächenmittel wie drawImage
+  const s = Math.min(1, size / Math.max(img.width, img.height)), w = Math.round(img.width * s), h = Math.round(img.height * s), d = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { let a = [0, 0, 0], n = 0; for (let v = Math.floor(y / s); v < Math.min(img.height, Math.max(Math.floor(y / s) + 1, Math.floor((y + 1) / s))); v++) for (let u = Math.floor(x / s); u < Math.min(img.width, Math.max(Math.floor(x / s) + 1, Math.floor((x + 1) / s))); u++) { const i = (v * img.width + u) * 4; a[0] += img.data[i]; a[1] += img.data[i + 1]; a[2] += img.data[i + 2]; n++; } const o = (y * w + x) * 4; d[o] = a[0] / n; d[o + 1] = a[1] / n; d[o + 2] = a[2] / n; d[o + 3] = 255; }
+  return { data: d, width: w, height: h };
+};
+for (const [name, pos] of [['links', [-430, -160, 760]], ['unten', [80, -560, 700]]]) test('Aufnahme, Kamera ' + name, () => {
+  const cam = camera(pos, [0, 0, 0], 800, W, H, .02), log = []; let cur, t = 0;
+  const w = new Watcher({ grab: s => scaled(cur, s), geoFor: i => ({ H: rescale(cam.H, i.width / W, 0, 0), pp: { x: i.width / 2, y: i.height / 2 }, focal: i.width * .85 }), on: (e, d) => log.push(d ? label(d) : e) });
+  const show = (img, ms = 900) => { cur = img; for (let k = 0; k < ms / 110; k++) w.tick(t += 110); };
+  const D = [[20, 3], [5, 1], [19, 2]].map(([n, m], i) => ({ ...centerOf(n, m), ay: -.1, ax: .04 * i, spin: i }));
+  show(scene(cam, [])); show(scene(cam, [], { hand: [0, 50], seed: 3 })); show(scene(cam, [], { seed: 4 }));
+  D.forEach((_, i) => show(scene(cam, D.slice(0, i + 1), { seed: 9 + i })));
+  assert.deepEqual(log.filter(e => /\d/.test(e)), D.map(d => label(fieldAt(d.x, d.y)))); assert.ok(!log.includes('cleared'));
+  show(scene(cam, D, { hand: [20, 60], seed: 15 })); show(scene(cam, D.slice(0, 1), { hand: [120, 0], seed: 16 })); show(scene(cam, D.slice(0, 1), { seed: 17 })); show(scene(cam, [], { seed: 18, gain: 1.03 }));
+  console.log(name, log.join(' '), 'Rest', w.count);
+  assert.equal(log.filter(e => e === 'cleared').length, 1); assert.equal(log.filter(e => /\d/.test(e)).length, 3);
+});
