@@ -63,10 +63,10 @@ const ready = (async () => {
       return { z: m.z, iv: m.iv, d, rev: m.rev };
     },
     async put(id, r) {
-      const old = await doc('acc-' + id).get(), rev = Date.now().toString(36) + Math.random().toString(36).slice(2, 7), n = Math.ceil(r.d.length / CHUNK);
+      const h = await doc('acc-' + id).get(), o = h.exists ? h.data() : null, rev = Date.now().toString(36) + Math.random().toString(36).slice(2, 7), n = Math.ceil(r.d.length / CHUNK);
       for (let i = 0; i < n; i++) await doc(`acc-${id}-${rev}-${i}`).set({ d: r.d.slice(i * CHUNK, (i + 1) * CHUNK) });
       await doc('acc-' + id).set({ z: r.z, iv: r.iv, n, rev });
-      if (old.exists) { const o = old.data(); for (let i = 0; i < o.n; i++) await doc(`acc-${id}-${o.rev}-${i}`).delete(); }
+      if (o) for (let i = 0; i < o.n; i++) await doc(`acc-${id}-${o.rev}-${i}`).delete();
       return rev;
     },
     async del(id) { const h = await doc('acc-' + id).get(); if (!h.exists) return; const o = h.data(); for (let i = 0; i < o.n; i++) await doc(`acc-${id}-${o.rev}-${i}`).delete(); await doc('acc-' + id).delete(); },

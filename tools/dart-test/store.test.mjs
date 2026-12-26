@@ -1,7 +1,7 @@
 // Konto anlegen, auf einem zweiten Gerät anmelden, beide Stände zusammenführen (nachgebaute Artefakt-Datenbank).
 import test from 'node:test'; import assert from 'node:assert/strict';
 const DB = new Map(), devices = {}; let dev = 'a';
-const snap = k => ({ exists: DB.has(k), data: () => structuredClone(DB.get(k)), metadata: { fromCache: false } });
+const snap = k => { const d = structuredClone(DB.get(k)); return { exists: DB.has(k), data: () => d, metadata: { fromCache: false } }; };
 globalThis.self = globalThis;
 globalThis.localStorage = { getItem: k => devices[dev]?.[k] ?? null, setItem: (k, v) => { (devices[dev] ||= {})[k] = v; }, removeItem: k => { delete devices[dev]?.[k]; } };
 globalThis.claude = { use: async n => n === 'user' ? { id: async () => 'u1' } : { doc: k => { assert.equal(k.split('/').length % 2, 0); return { get: async () => snap(k), set: async d => { assert.ok(JSON.stringify(d).length < 256 * 1024); DB.set(k, structuredClone(d)); }, delete: async () => { DB.delete(k); } }; } } };
