@@ -13,4 +13,9 @@ Reines JavaScript ohne Build-Schritt und ohne Bibliotheken.
 node --test tools/dart-test/engine.test.mjs tools/dart-test/watcher.test.mjs   # Regeln, Statistik, Ablauf vor der Kamera
 sh tools/dart-test/run.sh 10                                                     # Genauigkeit auf künstlichen Bildern
 node tools/dart-test/e2e.cjs                                                     # ganze App im Browser (braucht Playwright)
+node tools/dart-test/zoom.cjs                                                     # Kamerazoom, Licht, Objektiv, Drehen
 ```
+
+## Kamera einrichten
+
+Vollbild mit laufender Schnellsuche (`detectBoard(img, true)`). Der Zoom nutzt zuerst den Zoom der Kamera (`MediaStreamTrack`-Fähigkeit `zoom`), darüber hinaus und auf Geräten ohne diese Fähigkeit den Bildausschnitt. Objektiv, Kamerazoom und Licht werden mit der Eichung gespeichert und beim nächsten Spiel wiederhergestellt.

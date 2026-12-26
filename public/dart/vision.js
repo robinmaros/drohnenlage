@@ -162,18 +162,20 @@ function refine(F, H, P, step, iter) {
 }
 /**
  * Sucht die Scheibe. Annahme: die 20 steht ungefähr oben.
+ * quick: schneller, gröber (Livebild). seed: bekannte ungefähre Lage, spart die Suche.
  * Liefert {H, score} mit H: mm -> Pixel oder null, wenn nichts Passendes im Bild ist.
  */
-export function detectBoard(img) {
+export function detectBoard(img, quick = false, seed = null) {
   const small = shrink(img, 170), F0 = features(small, 1);
   const cand = [];
   const shapes = [[1, 0]];
   for (const a of [.82, .64]) for (const p of [0, 45, 90, 135]) shapes.push([a, p * Math.PI / 180]);
   const max = Math.max(small.w, small.h);
-  for (let rad = 9; rad < max * .62; rad *= 1.13) for (const [a, p] of shapes) {
+  if (seed) cand.push({ H: rescale(seed, 1 / small.k).map((v, _, a) => v / a[8]), f: 1 });
+  else for (let rad = quick ? max * .09 : 9; rad < max * .62; rad *= quick ? 1.17 : 1.13) for (const [a, p] of shapes) {
     const k = rad / 170, C = Math.cos(p), S = Math.sin(p);
     const xx = k * (a * C * C + S * S), xy = k * (a - 1) * C * S, yy = k * (a * S * S + C * C);
-    const st = Math.max(1.5, rad / 11);
+    const st = Math.max(1.5, rad / (quick ? 8 : 11));
     for (let cy = rad * .5; cy < small.h - rad * .5; cy += st) for (let cx = rad * .5; cx < small.w - rad * .5; cx += st) {
       const H = [xx, -xy, cx, xy, -yy, cy, 0, 0, 1];
       const f = fit(F0, H, COARSE);
@@ -184,16 +186,17 @@ export function detectBoard(img) {
   cand.sort((a, b) => b.f - a.f);
   const mid = shrink(img, 420), F1 = features(mid, 1), top = [];
   for (const c of cand) {
-    if (top.length >= 6) break;
+    if (top.length >= (quick ? 2 : 6)) break;
     if (top.some(t => Math.hypot(t.H[2] - c.H[2], t.H[5] - c.H[5]) < 3 && Math.abs(t.H[0] / c.H[0] - 1) < .08 && Math.abs(t.H[4] / c.H[4] - 1) < .08)) continue;
     top.push(c);
   }
   let best = null;
   for (const t of top) {
-    const a = refine(F0, t.H, COARSE, 4, 220);
-    const b = refine(F1, rescale(a.H, small.k / mid.k), DENSE, 4, 260);
+    const a = refine(F0, t.H, COARSE, 4, quick ? 160 : 220);
+    const b = refine(F1, rescale(a.H, small.k / mid.k), DENSE, 4, quick ? 140 : 260);
     if (!best || b.score > best.score) best = b;
   }
+  if (quick) return { H: rescale(best.H, mid.k).map((v, _, a) => v / a[8]), score: best.score, ok: best.score > .38 };
   const big = shrink(img, 1000, true), F2 = features(big, 0);
   best = refine(F2, rescale(best.H, mid.k / big.k), DENSE, 5, 500);
   const score = best.score;

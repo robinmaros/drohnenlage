@@ -1,4 +1,4 @@
-import { boardFace, fieldPath, fieldAt, label, value, wireDistance, parse, R } from './board.js';
+import { boardFace, fieldPath, fieldAt, label, value, wireDistance, parse, R, ORDER, miniBoard } from './board.js';
 import { MODES, defaults, newGame, replay, step, checkout, botThrow, BOTS } from './engine.js';
 import { stats, analyse, makePlan, liveTip, f1, f0 } from './coach.js';
 import * as store from './store.js';
@@ -44,7 +44,7 @@ function render() {
 const I = p => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${p}"/></svg>`;
 const ICON = {
   play: I('M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10M12 11.2a.8.8 0 1 0 0 1.6.8.8 0 0 0 0-1.6'), stats: I('M4 20V11M10 20V4M16 20v-7M21 20H3'),
-  train: I('M4 5h16M4 12h10M4 19h7M16 17l2 2 4-5'), me: I('M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4.5 20.5c1-4 4-5.5 7.5-5.5s6.5 1.5 7.5 5.5'), back: I('M15 5l-7 7 7 7'), undo: I('M8 5L4 9l4 4M4 9h10a6 6 0 0 1 0 12H9'), cam: I('M3 7h4l2-3h6l2 3h4v12H3zM12 9.500a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7'),
+  train: I('M4 5h16M4 12h10M4 19h7M16 17l2 2 4-5'), me: I('M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8M4.5 20.5c1-4 4-5.5 7.5-5.5s6.5 1.5 7.5 5.5'), back: I('M15 5l-7 7 7 7'), fit: I('M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5M12 8.5a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7'), light: I('M13 3L6 13h5l-1 8 8-11h-6z'), lens: I('M4 8h11l-3-3M20 16H9l3 3'), undo: I('M8 5L4 9l4 4M4 9h10a6 6 0 0 1 0 12H9'), cam: I('M3 7h4l2-3h6l2 3h4v12H3zM12 9.500a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7'),
 };
 
 // ---------- Anmeldung ----------
@@ -72,13 +72,27 @@ app.addEventListener('submit', async e => {
 // ---------- Spielauswahl ----------
 const VIEWS = {}, AFTER = {};
 const lastSetup = () => ls.get('setup');
+const LIT = '#f2c14e', RED = '#e2402f', GRN = '#22a862', CRM = '#f1e4c6';
+const MINI = {
+  x01: (n, m) => n === 20 ? (m === 3 ? RED : m === 2 ? RED : CRM) : 0, cricket: n => n >= 15 ? (n === 25 ? GRN : ORDER.indexOf(n) % 2 ? CRM : LIT) : 0,
+  clock: (n, m) => { const i = n === 25 ? 99 : n; return i <= 13 && m === 1 ? `rgba(34,168,98,${.25 + i / 17})` : i === 14 && m === 1 ? LIT : 0; }, shanghai: (n, m) => n === 7 ? [0, CRM, RED, LIT][m] : 0,
+  killer: (n, m) => m === 2 && n !== 25 ? ({ 20: LIT, 6: RED, 3: GRN, 11: CRM }[n] || 0) : 0, halve: n => [20, 1, 18, 4, 13, 6, 10, 15, 2, 17].includes(n) ? '#c9b98f' : 0,
+  highscore: (n, m) => m === 3 ? (n >= 15 ? RED : '#8a2c22') : 0, bobs27: (n, m) => m === 2 && n !== 25 ? (ORDER.indexOf(n) % 2 ? GRN : RED) : 0,
+  target: (n, m) => n === 20 && m === 3 ? LIT : n === 25 ? 0 : 0, checkout: (n, m) => (n === 20 && m === 3) || (n === 16 && m === 2) || (n === 19 && m === 1) ? LIT : 0,
+};
+const minis = {}, mini = k => minis[k] ||= miniBoard(MINI[k]);
+const tile = k => `<button class="tile" data-mode="${k}">${mini(k)}<b>${MODES[k].name}</b><span>${MODES[k].short}</span></button>`;
+const spark = P => { if (P.length < 2) return ''; const v = P.slice(-14).map(p => p.avg), lo = Math.min(...v), hi = Math.max(...v, lo + 1), q = v.map((a, i) => `${(i / (v.length - 1) * 100).toFixed(1)},${(30 - (a - lo) / (hi - lo) * 24).toFixed(1)}`); return `<svg class="spark" viewBox="-3 0 106 36" preserveAspectRatio="none" aria-hidden="true"><path d="M0,36L${q.join('L')}L100,36Z"/><polyline points="${q.join(' ')}"/></svg>`; };
 VIEWS.play = () => {
-  const a = ls.get('active'), l = lastSetup();
+  const a = ls.get('active'), l = lastSetup(), s = stats(D().games, 'me'), todo = D().plan?.days.flatMap((d, i) => d.items.map((t, j) => ({ ...t, d: d.day, at: i + '.' + j }))).find(t => !t.done);
   return `<section class="hero"><div class="art">${svgBoard(`<g class="stuck">${stuck([[-6, 101], [9, 106], [2, 95]])}</g>`, 'big')}</div><div class="in">
-    <h1>Was spielen wir, ${esc(D().players[0].name)}?</h1>
-    <div class="acts">${a ? `<button class="pri" data-do="resumeGame">Spiel fortsetzen</button>` : ''}<button class="${a ? 'sec' : 'pri'}" data-mode="x01">501 starten</button>${l && l.mode !== 'x01' && MODES[l.mode] ? `<button class="sec" data-mode="${l.mode}">${MODES[l.mode].name}</button>` : ''}</div>
-    <p class="hint">${C.saved() ? 'Die Kamera ist eingerichtet und kann mitzählen.' : 'Die Kamera kann für dich mitzählen. <button class="link" data-do="calib">Jetzt einrichten</button>'}</p></div></section>
-  <section class="modes"><h2>Alle Spiele</h2>${Object.entries(MODES).map(([k, m]) => `<button class="mode" data-mode="${k}"><b>${m.name}</b><span>${m.short}</span></button>`).join('')}</section>`;
+    <p class="hello">Hallo ${esc(D().players[0].name)}</p><h1>Was spielen wir?</h1>
+    <div class="acts">${a ? `<button class="pri big" data-do="resumeGame">Spiel fortsetzen</button>` : ''}<button class="${a ? 'sec' : 'pri'} big" data-mode="x01">501 starten</button>${l && l.mode !== 'x01' && MODES[l.mode] ? `<button class="sec big" data-mode="${l.mode}">${MODES[l.mode].name}</button>` : ''}</div></div></section>
+  <section class="dash">
+    <button class="card stat" data-go="stats"><span>Dein Average</span><strong>${s.avg == null ? '–' : f1(s.avg)}</strong>${spark(s.perGame) || `<small>${s.x01 ? 'Verlauf ab dem zweiten Spiel' : 'Spiel ein 501, dann steht er hier'}</small>`}</button>
+    ${todo ? `<button class="card next" data-plan="${todo.at}"><span>Nächste Übung</span><strong>${esc(todo.text)}</strong><small>${todo.d}, aus deinem Wochenplan</small></button>` : `<button class="card next" data-go="train"><span>Lernmodus</span><strong>${s.x01 >= 2 ? 'Auswertung ansehen' : `${Math.min(2, s.x01)} von 2 Spielen`}</strong><small>${s.x01 >= 2 ? 'Tipps und Wochenplan sind bereit' : 'Danach bekommst du Tipps und einen Plan'}</small></button>`}
+    <button class="card camc" data-do="calib">${ICON.cam}<div><strong>${C.saved() ? 'Kamera ist bereit' : 'Kamera einrichten'}</strong><small>${C.saved() ? 'Umgestellt? Hier neu einrichten' : 'Dann zählt sie deine Pfeile mit'}</small></div></button></section>
+  <section class="wrap"><h2>Spiele</h2><div class="tiles">${['x01', 'cricket', 'clock', 'shanghai', 'killer', 'halve', 'highscore'].map(tile).join('')}</div><h2>Training</h2><div class="tiles">${['bobs27', 'target', 'checkout'].map(tile).join('')}</div></section>`;
 };
 // Gezeichnete Pfeile für das Titelbild
 const stuck = a => a.map(([x, y], i) => `<g transform="translate(${x} ${-y}) rotate(${-38 + i * 7})"><path d="M0 0L60 0" stroke="#000" stroke-opacity=".35" stroke-width="7" transform="translate(4 10)"/><path d="M0 0h14" stroke="#cfccc4" stroke-width="2"/><path d="M13 -3h30v6h-30z" fill="#b9b2a2"/><path d="M18 -3v6M23 -3v6M28 -3v6M33 -3v6M38 -3v6" stroke="#6d675b" stroke-width="1.6"/><path d="M43 -1.800h26v3.600h-26z" fill="#2a2621"/><path d="M66 0l9 -13h22l-6 13 6 13h-22z" fill="${['#cf3327', '#e9dcbf', '#1b8a50'][i]}"/><path d="M66 0h26" stroke="#0004" stroke-width="1.5"/></g>`).join('');
@@ -95,7 +109,7 @@ function openSetup(m, opts) {
 const pname = p => p.bot != null ? `Computer (${BOTS[p.bot][0]})` : D().players.find(q => q.id === p.id)?.name || 'Spieler';
 VIEWS.setup = () => {
   const m = MODES[setup.mode], P = setup.players;
-  return `<section class="page setup"><button class="back" data-go="play">${ICON.back}Spiele</button><h1>${m.name}</h1><p class="lead">${m.short}</p>
+  return `<section class="page setup"><button class="back" data-go="play">${ICON.back}Spiele</button><div class="sethead">${mini(setup.mode)}<div><h1>${m.name}</h1><p class="lead">${m.short}</p></div></div>
   ${m.opts.map(o => `<fieldset><legend>${o.t}</legend><div class="seg">${o.v.map(([v, t]) => `<button data-opt="${o.k}" data-v="${v}" aria-pressed="${setup.opts[o.k] === v}">${t ?? v}</button>`).join('')}</div></fieldset>`).join('')}
   <fieldset><legend>Wer spielt? <small>Reihenfolge = Wurfreihenfolge</small></legend>
     <ol class="who">${P.map((p, i) => `<li><span>${esc(pname(p))}</span>${i ? `<button data-up="${i}" aria-label="${esc(pname(p))} nach oben">nach oben</button>` : ''}<button data-rm="${i}" aria-label="${esc(pname(p))} entfernen">entfernen</button></li>`).join('')}</ol>
@@ -143,6 +157,7 @@ function attachVideo() {
 const CAMTEXT = { still: 'Bereit', moving: 'Bewegung …', blocked: 'Scheibe verdeckt', lost: 'Bild hat sich verändert, ich setze neu an' };
 function onCam(ev, d) {
   if (!G || view !== 'game') return;
+  if (ev === 'turned') { toast('Das Handy wurde gedreht. Richte die Kamera kurz neu ein.'); openCalib('game'); return; }
   if (ev === 'dart') {
     if (isBot() || S.done) return;
     if (S.over) { toast('Mehr als drei Pfeile? Zieh sie erst heraus.'); return; }
@@ -182,8 +197,10 @@ function after(fix) {
   ls.set('active', G); paint();
   if (S.done) { finish(); return; }
   if (S.over && !fix) { const p = S.P[S.cur]; if (S.bust) { say('Überworfen'); buzz([60, 60, 60]); } else if (S.legWon) say('Leg'); else if (G.cam && input === 'cam') say(String(MODES[G.mode].score(p, { darts: S.darts, bust: S.bust }, G.opts))); }
+  if (!fix && S.over && !S.done && G.mode !== 'cricket') { const v = S.darts.reduce((a, d) => a + value(d), 0); if (S.bust) flash('Überworfen'); else if (S.legWon) flash('Leg', esc(G.players[S.cur].name)); else if (v >= 100 && ['x01', 'highscore'].includes(G.mode)) flash(v, v === 180 ? 'Maximum' : 'Stark'); }
   schedule();
 }
+function flash(t, sub = '') { const e = document.createElement('div'); e.className = 'flash'; e.innerHTML = `<b>${t}</b>${sub && `<span>${sub}</span>`}`; $('.game')?.append(e); setTimeout(() => e.remove(), 1700); }
 function announce(t) { if (t && !(G.cam && input === 'cam') && !t.bust && !t.won) say(String(t.score)); }
 function schedule() { if (isBot()) later(botPlay, S.darts.length ? 750 : 1000); }
 function botPlay() {
@@ -218,8 +235,9 @@ function paint() {
   // Punktestand
   const avg = i => { if (G.mode !== 'x01') return ''; let d = 0, q = 0; for (const t of S.log) if (t.p === i) { d += t.bust ? 3 : t.darts.length; q += t.score; } return d ? 'Ø ' + f1(q / d * 3) : ''; };
   const rows = G.players.map((q, i) => ({ q, i, P: S.P[i] }));
-  const cur = `<div class="now"><h2>${esc(pl.name)}</h2><strong class="${String(M.main(p, G.opts)).length > 3 ? 'long' : ''}">${M.main(p, G.opts)}</strong><p>${[M.sub(p, G.opts), avg(S.cur)].filter(Boolean).join(' · ')}</p></div>`;
-  const rest = rows.length > 1 ? `<ol class="rank">${rows.filter(r => r.i !== S.cur).map(({ q, i, P }) => `<li class="${P.out ? 'out' : ''}"><span>${esc(q.name)}<small>${[M.sub(P, G.opts), avg(i)].filter(Boolean).join(' · ')}</small></span><b>${M.main(P, G.opts)}</b></li>`).join('')}</ol>` : '';
+  const prog = G.mode === 'x01' ? 1 - p.rest / G.opts.start : G.mode === 'clock' ? (p.at - 1) / 21 : null;
+  const cur = `<div class="now"><h2><i class="ava" data-i="${esc([...pl.name][0].toUpperCase())}"></i>${esc(pl.name)}</h2><strong class="${String(M.main(p, G.opts)).length > 3 ? 'long' : ''}">${M.main(p, G.opts)}</strong><p>${[M.sub(p, G.opts), avg(S.cur)].filter(Boolean).join(' · ')}</p>${prog == null ? '' : `<div class="prog"><i style="width:${prog * 100}%"></i></div>`}</div>`;
+  const rest = rows.length > 1 ? `<ol class="rank">${rows.filter(r => r.i !== S.cur).map(({ q, i, P }) => `<li class="${P.out ? 'out' : ''}"><i class="ava" data-i="${esc([...q.name][0].toUpperCase())}"></i><span>${esc(q.name)}<small>${[M.sub(P, G.opts), avg(i)].filter(Boolean).join(' · ')}</small></span><b>${M.main(P, G.opts)}</b></li>`).join('')}</ol>` : '';
   $('#score').innerHTML = cur + (G.mode === 'cricket' ? cricketTable() : rest);
   // Aufnahme
   const total = M.score(p, { darts: S.darts, bust: S.bust }, G.opts);
@@ -227,9 +245,9 @@ function paint() {
   let hint = '';
   if (S.done) hint = 'Spiel beendet'; else if (S.bust) hint = 'Überworfen'; else if (S.legWon) hint = 'Leg gewonnen';
   else if (S.over) hint = G.cam && C.cam.watcher ? 'Pfeile herausziehen, dann geht es weiter' : 'Weiter drücken oder nächsten Pfeil eingeben';
-  else if ((G.mode === 'x01' && p.in) || G.mode === 'checkout') { const c = checkout(p.rest, left, G.opts.out || 'double'); hint = c ? 'Weg: ' + c.map(label).join('  ') : p.rest <= 170 ? `Stellen mit ${label(aim)}` : ''; }
-  else if (G.mode === 'x01') hint = 'Erst ein Doppel zum Einstieg'; else if (aim) hint = 'Ziel: ' + label(aim);
-  $('#turn').innerHTML = `<div class="slots">${[0, 1, 2].map(i => { const d = S.darts[i], close = d && d.x != null && !pl.bot && G.cam && wireDistance(d.x, d.y) < 2.2; return `<button data-slot="${i}" ${d && !S.done && pl.bot == null ? '' : 'disabled'} class="${slot === i ? 'edit' : ''} ${close ? 'close' : ''}" aria-label="Pfeil ${i + 1}${d ? ': ' + label(d) + ', antippen zum Ändern' : ''}">${d ? label(d) : '·'}${close ? '<small>knapp</small>' : ''}</button>`; }).join('')}<b class="sum">${total}${M.unit ? `<small>${M.unit}</small>` : ''}</b></div>
+  else if ((G.mode === 'x01' && p.in) || G.mode === 'checkout') { const c = checkout(p.rest, left, G.opts.out || 'double'); hint = c ? 'Weg ' + c.map(d => `<kbd>${label(d)}</kbd>`).join('') : p.rest <= 170 ? `Stellen mit <kbd>${label(aim)}</kbd>` : ''; }
+  else if (G.mode === 'x01') hint = 'Erst ein Doppel zum Einstieg'; else if (aim) hint = `Ziel <kbd>${label(aim)}</kbd>`;
+  $('#turn').innerHTML = `<div class="slots">${[0, 1, 2].map(i => { const d = S.darts[i], close = d && d.x != null && !pl.bot && G.cam && wireDistance(d.x, d.y) < 2.2; return `<button data-slot="${i}" ${d && !S.done && pl.bot == null ? '' : 'disabled'} class="${d ? 'hit m' + d.m : ''} ${slot === i ? 'edit' : ''} ${close ? 'close' : ''} ${i === S.darts.length - 1 ? 'new' : ''}" aria-label="Pfeil ${i + 1}${d ? ': ' + label(d) + ', antippen zum Ändern' : ''}">${d ? label(d) : '·'}${close ? '<small>knapp</small>' : ''}</button>`; }).join('')}<b class="sum">${total}${M.unit ? `<small>${M.unit}</small>` : ''}</b></div>
     <p class="aim">${slot >= 0 ? `Pfeil ${slot + 1} neu eingeben` : hint}</p>${G.learn && !S.darts.length && S.last && G.players[S.last.p].bot == null ? `<p class="tip">${esc(liveTip(G, S))}</p>` : ''}`;
   // Eingabe
   $$('[data-input]').forEach(b => b.setAttribute('aria-pressed', b.dataset.input === input));
@@ -258,61 +276,150 @@ function showResult() {
   const st = G.mode === 'x01' ? G.players.map(p => ({ p, s: stats([G], p.id) })) : null;
   const order = G.players.map((p, i) => ({ p, i })).sort((a, b) => w.includes(b.i) - w.includes(a.i));
   const x = D().games.filter(g => g.mode === 'x01' && g.players.some(p => p.id === 'me')).length + (G.mode === 'x01' && mine.some(p => p.id === 'me') ? 1 : 0);
-  openSheet(`<h2>${solo ? (S.note || 'Geschafft') : w.length > 1 ? 'Unentschieden' : `${esc(G.players[w[0]].name)} gewinnt`}</h2>${S.note && !solo ? `<p>${S.note}</p>` : ''}
+  openSheet(`<div class="cup">${svgBoard('', 'big')}<i class="ava" data-i="${esc([...G.players[w[0]].name][0].toUpperCase())}"></i></div><h2>${solo ? (S.note || 'Geschafft') : w.length > 1 ? 'Unentschieden' : `${esc(G.players[w[0]].name)} gewinnt`}</h2>${S.note && !solo ? `<p>${S.note}</p>` : ''}
     ${st ? `<table class="res"><thead><tr><th></th><th>Average</th><th>First 9</th><th>Doppel</th><th>180</th></tr></thead><tbody>${order.map(({ i }) => { const { p, s } = st[i]; return `<tr><th>${esc(p.name)}</th><td>${s.avg == null ? '–' : f1(s.avg)}</td><td>${s.first9 == null ? '–' : f1(s.first9)}</td><td>${s.coT ? `${s.coH}/${s.coT}` : '–'}</td><td>${s.c180}</td></tr>`; }).join('')}</tbody></table>`
       : `<ol class="rank">${order.map(({ p, i }) => `<li><span>${esc(p.name)}<small>${M.sub(S.P[i], G.opts)}</small></span><b>${G.mode === 'checkout' ? S.P[i].won : G.mode === 'clock' ? (S.P[i].at > 20 ? 'fertig' : S.P[i].at) : M.main(S.P[i], G.opts)}</b></li>`).join('')}</ol>`}
     ${G.mode === 'x01' ? `<p class="hint">${x < 2 ? 'Noch ein 501, dann kann die App auswerten, was du üben solltest.' : 'Die Auswertung mit Tipps ist bereit.'}</p>` : ''}
     <div class="acts"><button class="pri" data-do="again">${solo ? 'Noch einmal' : 'Revanche'}</button><button class="sec" data-do="${G.mode === 'x01' && x >= 2 ? 'toTrain' : 'toPlay'}">${G.mode === 'x01' && x >= 2 ? 'Tipps ansehen' : 'Speichern und beenden'}</button><button class="sec" data-do="oops">Letzten Pfeil zurück</button></div>`, true);
 }
 
-// ---------- Eichung ----------
-async function openCalib(back) {
-  C.stopWatch(); view = 'calib'; calib = { back, H: null, img: null, busy: 'Kamera startet …' }; render();
-  try { await C.openCamera(); } catch (e) { calib = { back, err: e.message }; render(); return; }
-  if (calib) { calib.busy = ''; calib.live = true; render(); }
+// ---------- Kamera einrichten ----------
+// Ausschnitt: z = Lupe im Bild (1 = ganzes Bild), cx/cy = Mitte in Bildpunkten. Der Kamerazoom (C.cam.hw) kommt dazu.
+async function openCalib(back, device) {
+  C.stopWatch(); view = 'calib'; calib = { back, busy: 'Kamera startet …', z: 1, sel: 0 }; const c = calib; render();
+  try { await C.openCamera(device); } catch (e) { if (calib === c) { calib = { back, err: e.message }; render(); } return; }
+  if (calib !== c) { if (view !== 'game') C.closeCamera(); return; }
+  c.busy = ''; c.live = true; c.cx = C.cam.W / 2; c.cy = C.cam.Ht / 2; render(); c.z = coverZoom(); paintCal(); scout(c);
+}
+const stageBox = () => { const e = $('#stage'); return { w: e?.clientWidth || 360, h: e?.clientHeight || 500 }; };
+const coverZoom = () => { const b = stageBox(), a = b.w / b.h, r = C.cam.W / C.cam.Ht; return Math.max(a / r, r / a); };
+function region() {
+  const c = calib, b = stageBox(), a = b.w / b.h, w = Math.max(C.cam.W, C.cam.Ht * a) / c.z, h = w / a;
+  const lim = (v, s, m) => s >= m ? m / 2 : Math.min(m - s / 2, Math.max(s / 2, v));
+  c.cx = lim(c.cx, w, C.cam.W); c.cy = lim(c.cy, h, C.cam.Ht);
+  return { x: c.cx - w / 2, y: c.cy - h / 2, w, h };
+}
+// Gesamtzoom: erst die Kamera, darüber hinaus (oder ohne Kamerazoom) der Bildausschnitt
+const hwOn = () => calib.live && C.cam.zoom;
+const zMin = () => hwOn() ? C.cam.zoom.min : 1, zMax = () => hwOn() ? Math.max(10, C.cam.zoom.max) : 10;
+const zNow = () => hwOn() ? C.cam.hw * calib.z / calib.z0 : calib.z / calib.z0;
+function setZoom(t, at) {
+  const c = calib; if (!c || c.busy) return; t = Math.min(zMax(), Math.max(hwOn() ? zMin() : 1 / c.z0, t));
+  const r = region(), b = stageBox(), q = at && { x: r.x + at.x / b.w * r.w, y: r.y + at.y / b.h * r.h };
+  if (hwOn()) { const h = Math.min(C.cam.zoom.max, t); if (Math.abs(h - C.cam.hw) > .005) { C.hwZoom(h); c.gen = (c.gen || 0) + 1; c.hit = null; } c.z = c.z0 * t / h; }
+  else { c.z = c.z0 * t; if (q) { const n = region(); c.cx += q.x - (n.x + at.x / b.w * n.w); c.cy += q.y - (n.y + at.y / b.h * n.h); } }
+  paintCal();
+}
+/** Anteil der Bildhöhe/-breite, den die Scheibe im sichtbaren Ausschnitt füllt. */
+function fill(H) { const r = region(), P = [0, 90, 180, 270].map(d => project(H, 200 * Math.sin(d * Math.PI / 180), 200 * Math.cos(d * Math.PI / 180))); return Math.max((P[1].x - P[3].x) / r.w, (P[2].y - P[0].y) / r.h); }
+function fitBoard() {
+  const c = calib, H = c.live ? c.hit : c.H; if (!H) return; const m = project(H, 0, 0), k = .86 / fill(H);
+  // Vergrößert die Kamera selbst, bleibt die Bildmitte stehen: nur so weit, dass die Scheibe im Bild bleibt.
+  if (hwOn()) { const off = Math.max(Math.abs(m.x / C.cam.W - .5), Math.abs(m.y / C.cam.Ht - .5)); setZoom(zNow() * Math.min(k, off > .02 ? Math.max(1, .3 / off) : k)); if (off > .06) toast('Dreh das Handy so, dass die Scheibe in der Bildmitte liegt.'); }
+  else { c.cx = m.x; c.cy = m.y; setZoom(zNow() * k); }
+}
+/** Sucht im Livebild laufend nach der Scheibe und sagt, was noch zu verbessern ist. */
+async function scout(c) {
+  while (calib === c && c.live) {
+    const g = c.gen, r = document.hidden ? null : await C.detect(C.cam.video, region(), true).catch(() => null);
+    if (calib !== c || !c.live) return;
+    if (g === c.gen) { c.hit = r?.ok ? r.H : null; paintCal(); }
+    await new Promise(k => setTimeout(k, 250));
+  }
+}
+function advice() {
+  const c = calib; if (c.busy) return ['', c.busy]; if (!c.live) return ['', c.warn || 'Sitzen die grünen Ringe auf den Drähten?'];
+  if (!c.hit) return ['bad', 'Ich suche die Scheibe. Zoom heran, bis sie das Bild füllt, die 20 oben.'];
+  const f = fill(c.hit);
+  if (f < .55) return ['mid', 'Scheibe gefunden, aber klein. Tipp auf „Einpassen“ oder zoom heran.'];
+  if (f > 1.08) return ['mid', 'Zu nah: Die Scheibe ist angeschnitten.'];
+  if (!C.angleOk(c.hit)) return ['mid', 'Zu frontal. Stell das Handy weiter zur Seite oder tiefer.'];
+  return ['good', 'Sieht gut aus. Pfeile heraus und auslösen.'];
 }
 VIEWS.calib = () => {
   const c = calib;
-  const body = c.err ? `<div class="empty"><p>${esc(c.err)}</p><button class="sec" data-do="calBack">Ohne Kamera weiter</button></div>`
-    : `<div id="stage" style="aspect-ratio:${C.cam.W || 16}/${C.cam.Ht || 9}"><canvas id="shot"></canvas><svg id="ov"></svg><canvas id="loupe" width="180" height="180" hidden></canvas>${c.busy ? `<p class="busy">${c.busy}</p>` : ''}</div>
-    ${c.live ? `<ol class="how"><li>Stell das Handy fest auf ein Stativ oder Regal, etwa 1 bis 1,5 m neben oder unter der Scheibe. Es darf danach nicht mehr wackeln.</li><li>Schau <b>schräg</b> auf die Scheibe, nicht von vorn: So bleibt die Pfeilspitze sichtbar.</li><li>Die ganze Scheibe soll das Bild gut füllen. Alle Pfeile heraus, helles gleichmäßiges Licht an.</li></ol><button class="pri wide" data-do="shoot" ${c.busy ? 'disabled' : ''}>Scheibe erkennen</button>`
-      : c.H ? `<p class="lead">${c.warn || 'Liegen die grünen Ringe genau auf den Drähten? Sonst zieh die vier Punkte auf die markierten Drahtkreuzungen am Doppelring.'}</p><div class="acts"><button class="pri" data-do="calOk">Passt so</button><button class="sec" data-do="calLive">Neues Bild</button><button class="sec" data-do="turnL">20 nach links drehen</button><button class="sec" data-do="turnR">20 nach rechts drehen</button></div>` : ''}`;
-  return `<section class="page calib"><button class="back" data-do="calBack">${ICON.back}Zurück</button><h1>Kamera einrichten</h1>${body}</section>`;
+  if (c.err) return `<section class="page"><button class="back" data-do="calBack">${ICON.back}Zurück</button><h1>Kamera einrichten</h1><div class="empty"><p>${esc(c.err)}</p><div class="acts"><button class="pri" data-do="calRetry">Noch einmal versuchen</button><button class="sec" data-do="calBack">Ohne Kamera weiter</button></div></div></section>`;
+  const live = c.live || !c.H;
+  return `<section class="shoot"><div id="stage"><canvas id="shot"></canvas><svg id="ov"></svg><canvas id="loupe" width="220" height="220" hidden></canvas></div>
+    <header><button class="glass ico" data-do="calBack" aria-label="Zurück">${ICON.back}</button><p id="adv" role="status"></p>${live ? `<button class="glass ico" data-do="calHelp" aria-label="Hilfe zum Aufstellen">?</button>` : '<span class="ico"></span>'}</header>
+    <div class="ctl"><div class="zoom"><button class="glass" data-z="-1" aria-label="Weiter weg">−</button><input type="range" id="zr" min="0" max="100" step="0.5" aria-label="Zoom"><button class="glass" data-z="1" aria-label="Näher heran">+</button><output id="zv"></output></div>
+    ${live ? `<div class="tools"><button data-do="fitBoard" id="fitb">${ICON.fit}<span>Einpassen</span></button><button class="shutter" data-do="shoot" aria-label="Scheibe erkennen" ${c.busy ? 'disabled' : ''}><i></i></button>${C.cam.torch ? `<button data-do="light" aria-pressed="${C.cam.light}">${ICON.light}<span>Licht</span></button>` : ''}${C.cam.lenses.length > 1 ? `<button data-do="lens">${ICON.lens}<span>Objektiv</span></button>` : C.cam.torch ? '' : '<span></span>'}</div>`
+      : `<div class="nudge"><div class="seg pts">${CAL_NAMES.map((n, i) => `<button data-pt="${i}" aria-pressed="${c.sel === i}">${n}</button>`).join('')}</div><div class="pad">${[['l', '←', 'links'], ['u', '↑', 'oben'], ['d', '↓', 'unten'], ['r', '→', 'rechts']].map(([k, t, n]) => `<button class="sec" data-nudge="${k}" aria-label="Punkt nach ${n}">${t}</button>`).join('')}<button class="sec" data-do="turnL" aria-label="Zahlen ein Feld nach links drehen">↺ 20</button><button class="sec" data-do="turnR" aria-label="Zahlen ein Feld nach rechts drehen">20 ↻</button></div></div>
+      <div class="acts two2"><button class="sec" data-do="calLive">Neues Bild</button><button class="pri" data-do="calOk">Passt so</button></div>`}</div></section>`;
 };
 AFTER.calib = () => {
-  const s = $('#shot'); if (!s) return; s.width = C.cam.W || 16; s.height = C.cam.Ht || 9; const x = s.getContext('2d');
-  if (calib.live) { const c = calib; (function draw() { if (calib !== c || !c.live || !s.isConnected) return; x.drawImage(C.cam.video, 0, 0); requestAnimationFrame(draw); })(); }
-  else if (calib.img) { x.putImageData(calib.img, 0, 0); paintCal(); }
+  const s = $('#shot'), c = calib; if (!s || !C.cam.W) { $('#adv') && ($('#adv').textContent = c.busy); return; }
+  if (!c.z0) { c.z0 = coverZoom(); }
+  const x = s.getContext('2d');
+  (function draw() {
+    if (calib !== c || !s.isConnected) return;
+    if (c.live && C.size1()) { c.cx = C.cam.W / 2; c.cy = C.cam.Ht / 2; c.z = c.z0 = coverZoom(); c.gen = (c.gen || 0) + 1; c.hit = null; paintCal(); }
+    const b = stageBox(), d = Math.min(2, devicePixelRatio || 1), w = Math.round(b.w * d), h = Math.round(b.h * d); if (s.width !== w || s.height !== h) { s.width = w; s.height = h; }
+    const r = region(), k = w / r.w; x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = '#000'; x.fillRect(0, 0, w, h); x.setTransform(k, 0, 0, k, -r.x * k, -r.y * k);
+    try { x.drawImage(c.live ? C.cam.video : c.img, 0, 0); } catch { /* noch kein Bild */ }
+    requestAnimationFrame(draw);
+  })();
+  paintCal();
 };
 async function shoot() {
-  const c = calib; c.img = C.frame(); c.live = false; c.H = null; c.busy = 'Suche die Scheibe …'; render();
-  const r = await C.detect(c.img); if (calib !== c) return;
-  c.busy = ''; c.found = !!r?.ok;
-  if (r?.ok) { c.H = r.H; c.warn = C.angleOk(r.H) ? '' : 'Die Scheibe ist erkannt, aber die Kamera schaut fast von vorn. Die Flights verdecken dann die Spitzen. Stell sie besser weiter zur Seite oder nach unten.'; }
-  else { const w = C.cam.W / 2, h = C.cam.Ht / 2, q = Math.min(w, h) * .7; c.H = homography(CAL, CAL.map(p => ({ x: w + p.x / 170 * q, y: h - p.y / 170 * q }))); c.warn = 'Ich habe die Scheibe nicht sicher gefunden. Zieh die vier Punkte auf die genannten Drahtkreuzungen am Außenrand des Doppelrings, oder mach ein neues Bild mit mehr Licht.'; }
-  c.pts = CAL.map(p => project(c.H, p.x, p.y)); render();
+  const c = calib; if (!c?.live || c.busy) return;
+  c.img = C.still(); c.live = false; c.H = null; c.busy = 'Ich vermesse die Scheibe …'; c.z0 = coverZoom(); buzz(30); render();
+  const r = await C.detect(c.img, region(), false, c.hit); if (calib !== c) return;
+  c.busy = '';
+  if (r?.ok) { c.H = r.H; c.warn = C.angleOk(r.H) ? '' : 'Erkannt, aber fast frontal: Flights verdecken die Spitzen. Besser weiter seitlich aufstellen.'; }
+  else { const v = region(), q = Math.min(v.w, v.h) * .36; c.H = homography(CAL, CAL.map(p => ({ x: c.cx + p.x / 170 * q, y: c.cy - p.y / 170 * q }))); c.warn = 'Nicht sicher erkannt. Zieh die vier Punkte auf die Drahtkreuzungen am Doppelring, oder mach ein neues Bild mit mehr Licht.'; }
+  c.pts = CAL.map(p => project(c.H, p.x, p.y)); render(); if (r?.ok) { const f = fill(c.H); if (f < .8) fitBoard(); }
 }
 function paintCal() {
-  const o = $('#ov'); if (!o || !calib?.H) return;
-  o.setAttribute('viewBox', `0 0 ${C.cam.W} ${C.cam.Ht}`); const u = C.cam.W / ($('#stage').clientWidth || 600);
-  o.innerHTML = rings(calib.H, 1.6 * u, .95) + [...Array(20)].map((_, i) => { const a = (i * 18 + 9) * Math.PI / 180, p = project(calib.H, 16 * Math.sin(a), 16 * Math.cos(a)), q = project(calib.H, 170 * Math.sin(a), 170 * Math.cos(a)); return `<line x1="${p.x}" y1="${p.y}" x2="${q.x}" y2="${q.y}" stroke="#7dffb4" stroke-opacity=".6" stroke-width="${u}"/>`; }).join('')
-    + (() => { const p = project(calib.H, 0, 196); return `<text x="${p.x}" y="${p.y}" font-size="${20 * u}" class="twenty">20</text>`; })()
-    + calib.pts.map((p, i) => `<g class="hd" data-hd="${i}" transform="translate(${p.x} ${p.y}) scale(${u})"><circle r="24" class="hit"/><circle r="9"/><path d="M-14 0h28M0 -14v28"/><text y="${i === 2 ? 34 : -20}">${CAL_NAMES[i]}</text></g>`).join('');
+  const o = $('#ov'), c = calib; if (!o || !C.cam.W || !c.z0) return;
+  const r = region(), b = stageBox(), u = r.w / b.w; o.setAttribute('viewBox', `${r.x} ${r.y} ${r.w} ${r.h}`);
+  const spokes = H => [...Array(20)].map((_, i) => { const a = (i * 18 + 9) * Math.PI / 180, p = project(H, 16 * Math.sin(a), 16 * Math.cos(a)), q = project(H, 170 * Math.sin(a), 170 * Math.cos(a)); return `<line x1="${p.x}" y1="${p.y}" x2="${q.x}" y2="${q.y}" stroke="#7dffb4" stroke-opacity=".6" stroke-width="${u}"/>`; }).join('');
+  const twenty = H => { const p = project(H, 0, 196); return `<g transform="translate(${p.x} ${p.y}) scale(${u})"><text class="twenty" y="7">20</text></g>`; };
+  if (c.live) o.innerHTML = c.hit ? rings(c.hit, 2 * u, .95) + twenty(c.hit) : `<g transform="translate(${r.x + r.w / 2} ${r.y + r.h / 2}) scale(${u})" class="ghost"><circle r="${Math.min(b.w, b.h) * .4}"/><circle r="${Math.min(b.w, b.h) * .25}"/><circle r="7"/></g>`;
+  else if (c.H) o.innerHTML = rings(c.H, 1.6 * u, .95) + spokes(c.H) + c.pts.map((p, i) => `<g class="hd ${c.sel === i ? 'on' : ''}" data-hd="${i}" transform="translate(${p.x} ${p.y}) scale(${u})"><circle r="26" class="hit"/><circle r="10"/><path d="M-16 0h11M5 0h11M0 -16v11M0 5v11"/><text y="${i === 2 ? 36 : -22}">${CAL_NAMES[i]}</text></g>`).join('');
+  else o.innerHTML = '';
+  const [k, t] = advice(), a = $('#adv'); if (a.textContent !== t) a.textContent = t; a.className = k;
+  const z = $('#zr'), lo = Math.log(zMin()), hi = Math.log(zMax()); if (document.activeElement !== z || !c.sliding) z.value = (Math.log(Math.max(zMin(), zNow())) - lo) / (hi - lo) * 100;
+  $('#zv').textContent = f1(zNow()) + '×'; const fb = $('#fitb'); if (fb) fb.disabled = !c.hit;
 }
-let drag = -1, px = 0, py = 0;
-app.addEventListener('pointerdown', e => { const h = e.target.closest?.('[data-hd]'); if (!h) return; drag = +h.dataset.hd; px = e.clientX; py = e.clientY; e.preventDefault(); $('#ov').setPointerCapture(e.pointerId); });
-app.addEventListener('pointermove', e => {
-  if (drag < 0 || !calib) return; const r = $('#stage').getBoundingClientRect(), k = C.cam.W / r.width;
-  const p = calib.pts[drag]; p.x = Math.min(C.cam.W, Math.max(0, p.x + (e.clientX - px) * k * .6)); p.y = Math.min(C.cam.Ht, Math.max(0, p.y + (e.clientY - py) * k * .6)); px = e.clientX; py = e.clientY;
-  const H = homography(CAL, calib.pts); if (H) calib.H = H; paintCal();
-  const l = $('#loupe'), x = l.getContext('2d'); l.hidden = false; l.className = e.clientX - r.left < r.width / 2 ? 'r' : '';
-  const z = 30 * k / 2; x.imageSmoothingEnabled = false; x.fillRect(0, 0, 180, 180); x.drawImage($('#shot'), p.x - z, p.y - z, 2 * z, 2 * z, 0, 0, 180, 180); x.strokeStyle = '#7dffb4'; x.lineWidth = 1.5; x.beginPath(); x.moveTo(90, 60); x.lineTo(90, 120); x.moveTo(60, 90); x.lineTo(120, 90); x.stroke();
+const ptr = new Map(); let drag = -1, pinch = null;
+const local = e => { const r = $('#stage').getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+app.addEventListener('pointerdown', e => {
+  if (view !== 'calib' || !e.target.closest?.('#stage') || !calib.z0) return; e.preventDefault(); const h = e.target.closest('[data-hd]');
+  ptr.set(e.pointerId, local(e)); try { $('#stage').setPointerCapture(e.pointerId); } catch { /* schon losgelassen */ }
+  if (ptr.size === 2) { drag = -1; $('#loupe').hidden = true; const [a, b] = [...ptr.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), z: zNow() }; }
+  else if (h && !calib.live) { drag = +h.dataset.hd; pick1(drag); }
 });
-for (const n of ['pointerup', 'pointercancel']) app.addEventListener(n, () => { if (drag >= 0) { drag = -1; const l = $('#loupe'); if (l) l.hidden = true; } });
+app.addEventListener('pointermove', e => {
+  const o = ptr.get(e.pointerId); if (!o || view !== 'calib') return; const n = local(e), r = region(), k = r.w / stageBox().w; ptr.set(e.pointerId, n);
+  if (ptr.size === 2 && pinch) { const [a, b] = [...ptr.values()]; setZoom(pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / Math.max(20, pinch.d), { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }); return; }
+  if (drag >= 0) { movePt((n.x - o.x) * k * .6, (n.y - o.y) * k * .6); loupe(n.x < stageBox().w / 2); return; }
+  calib.cx -= (n.x - o.x) * k; calib.cy -= (n.y - o.y) * k; paintCal();
+});
+for (const n of ['pointerup', 'pointercancel']) app.addEventListener(n, e => { if (!ptr.delete(e.pointerId)) return; pinch = null; drag = -1; const l = $('#loupe'); if (l) l.hidden = true; });
+app.addEventListener('wheel', e => { if (view !== 'calib' || !e.target.closest('#stage') || !calib.z0) return; e.preventDefault(); setZoom(zNow() * Math.exp(-e.deltaY / 400), local(e)); }, { passive: false });
+app.addEventListener('input', e => { if (e.target.id !== 'zr') return; calib.sliding = true; const lo = Math.log(zMin()), hi = Math.log(zMax()); setZoom(Math.exp(lo + (hi - lo) * e.target.value / 100)); });
+app.addEventListener('change', e => { if (e.target.id === 'zr') calib.sliding = false; });
+function pick1(i) { calib.sel = i; $$('[data-pt]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.pt === i)); paintCal(); }
+function movePt(dx, dy) {
+  const p = calib.pts[calib.sel], x = p.x, y = p.y; p.x += dx; p.y += dy;
+  // Die vier Punkte müssen ein sauberes Viereck bleiben, sonst kippt die Abbildung
+  const P = calib.pts, ok = P.every((a, i) => { const b = P[(i + 1) % 4], c = P[(i + 2) % 4]; return (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x) > 50; }), H = ok && homography(CAL, P);
+  if (H) calib.H = H; else { p.x = x; p.y = y; } paintCal();
+}
+function loupe(right) {
+  const l = $('#loupe'), x = l.getContext('2d'), p = calib.pts[calib.sel], z = region().w / stageBox().w * 22; l.hidden = false; l.className = right ? 'r' : '';
+  x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = '#000'; x.fillRect(0, 0, 220, 220); const k = 110 / z; x.setTransform(k, 0, 0, k, 110 - p.x * k, 110 - p.y * k); x.drawImage(calib.img, 0, 0);
+  x.setTransform(1, 0, 0, 1, 0, 0); x.strokeStyle = '#7dffb4'; x.lineWidth = 2; x.beginPath(); x.moveTo(110, 70); x.lineTo(110, 150); x.moveTo(70, 110); x.lineTo(150, 110); x.stroke();
+}
+function calHelp() { openSheet(`<h2>So steht das Handy richtig</h2><ol class="how"><li>Fest auf Stativ oder Regal, etwa 1 bis 1,5 m neben oder unter der Scheibe. Danach nicht mehr bewegen.</li><li><b>Schräg</b> auf die Scheibe schauen, nicht von vorn. So bleibt die Pfeilspitze sichtbar.</li><li>Mit zwei Fingern oder dem Regler zoomen, bis die Scheibe das Bild gut füllt.</li><li>Helles, gleichmäßiges Licht hilft am meisten.</li></ol><div class="acts"><button class="pri" data-do="close">Alles klar</button></div>`); }
+function pickLens() { openSheet(`<h2>Objektiv wählen</h2><div class="modes in">${C.cam.lenses.map((d, i) => `<button class="row" data-lens="${esc(d.deviceId)}"><b>${esc(d.label || 'Kamera ' + (i + 1))}</b>${d.deviceId === C.cam.device ? '<span>aktiv</span>' : ''}</button>`).join('')}</div>`); }
 function turn(k) { const a = k * 18 * Math.PI / 180; const src = CAL.map(p => ({ x: p.x * Math.cos(a) + p.y * Math.sin(a), y: p.y * Math.cos(a) - p.x * Math.sin(a) })); calib.pts = src.map(p => project(calib.H, p.x, p.y)); calib.H = homography(CAL, calib.pts); paintCal(); }
 function calDone(ok) {
   const b = calib.back; if (ok) C.setCalibration(calib.H); calib = null;
-  if (b === 'game' && G) { if (!ok && !C.cam.H) { G.cam = false; C.closeCamera(); } enter(); } else { C.closeCamera(); if (ok) toast('Kamera ist eingerichtet.'); go(b === 'me' ? 'me' : 'play'); }
+  // Abgebrochen: Objektiv und Zoom der letzten Einrichtung wiederherstellen, sonst ohne Kamera weiter
+  if (b === 'game' && G && !ok) { const g = G, back = on => { if (G !== g) { C.closeCamera(); return; } if (!on) { G.cam = false; C.closeCamera(); } enter(); }; if (!C.saved()) return back(false); return C.openCamera().then(() => back(C.useSaved()), () => back(false)); }
+  if (b === 'game' && G) { enter(); } else { C.closeCamera(); if (ok) toast('Kamera ist eingerichtet.'); go(b === 'me' ? 'me' : 'play'); }
 }
 
 // ---------- Statistik ----------
@@ -358,13 +465,13 @@ VIEWS.train = () => {
     <div class="steps">${[0, 1].map(i => `<div class="${i < n ? 'ok' : ''}"><b>${i + 1}. Spiel 501</b><span>${i < n ? `erledigt, Average ${f1(stats([mine.at(-n + i)], 'me').avg)}` : 'offen'}</span></div>`).join('')}</div><button class="pri" data-do="learn">${n ? 'Zweites Spiel starten' : 'Erstes Spiel starten'}</button>
     <h2>Oder direkt üben</h2>${drills()}</section>`;
   const open = plan?.days.flatMap(d => d.items).filter(i => !i.done).length;
-  return `<section class="page train"><h1>Training</h1><div class="level"><strong>${a.level}</strong><p>Average ${f1(a.S.avg)} aus deinen letzten ${a.S.x01} Spielen.${a.next ? ` Noch ${f1(a.next.miss)} Punkte bis „${a.next.name}“.` : ''}</p></div>
+  return `<section class="page train"><h1>Training</h1><div class="level"><strong>${a.level}</strong><p>Average ${f1(a.S.avg)} aus deinen letzten ${a.S.x01} Spielen.${a.next ? ` Noch ${f1(a.next.miss)} Punkte bis „${a.next.name}“.` : ''}</p><ol class="ladder">${[[0, 'Einstieg'], [35, 'Hobby'], [48, 'Fortg.'], [60, 'Liga'], [75, 'Liga +'], [90, 'Profi']].map(([v, t], i, L) => { const hi = L[i + 1]?.[0] ?? 110; return `<li><i><b style="width:${Math.min(100, Math.max(0, (a.S.avg - v) / (hi - v) * 100))}%"></b></i><span>${t}</span></li>`; }).join('')}</ol></div>
     <h2>Daran solltest du arbeiten</h2><ol class="focus">${a.focus.map((f, i) => `<li><h3>${f.title}</h3><p class="fact">${f.fact}</p><p>${f.tip}</p><button class="sec" data-drill="${i}">Dazu üben</button></li>`).join('')}</ol>
     <h2>Dein Wochenplan</h2>${plan ? `<p class="lead">${open ? `Noch ${open} Übungen offen.` : 'Alles erledigt. Zeit für einen neuen Plan.'} Ziele: ${plan.goals.map(esc).join('; ')}.</p><ul class="plan">${plan.days.map((d, i) => `<li><b>${d.day}</b><div>${d.items.length ? d.items.map((t, j) => `<div class="it ${t.done ? 'ok' : ''}"><button class="tick" data-tick="${i}.${j}" role="checkbox" aria-checked="${!!t.done}" aria-label="${esc(t.text)} erledigt"></button><span>${esc(t.text)}</span><button class="link" data-plan="${i}.${j}">Starten</button></div>`).join('') : '<span class="off">Pause</span>'}</div></li>`).join('')}</ul><button class="sec" data-do="mkPlan">Neuen Plan aus aktuellen Daten</button>`
       : `<p class="lead">Fünf kurze Einheiten und zwei freie Tage, abgestimmt auf die Punkte oben.</p><button class="pri" data-do="mkPlan">Trainingsplan erstellen</button>`}
     <h2>Direkt üben</h2>${drills()}</section>`;
 };
-const drills = () => `<div class="modes in">${['target', 'bobs27', 'checkout', 'clock', 'highscore'].map(k => `<button class="mode" data-mode="${k}"><b>${MODES[k].name}</b><span>${MODES[k].short}</span></button>`).join('')}</div>`;
+const drills = () => `<div class="tiles">${['target', 'bobs27', 'checkout', 'clock', 'highscore'].map(tile).join('')}</div>`;
 const drill = d => { openSetup(d.mode, d.opts); if (d.mode === 'x01') { setup.learn = true; render(); } };
 
 // ---------- Profil ----------
@@ -385,7 +492,7 @@ const ask = (t, p, yes, f) => { confirmYes = f; openSheet(`<h2>${t}</h2><p>${p}<
 const DO = {
   toggleAuth() { mode = mode === 'new' ? 'login' : 'new'; render(); }, guest() { store.guest(); view = 'play'; render(); },
   start: begin, undo, next, close: closeSheet, yes() { const f = confirmYes; closeSheet(); f?.(); },
-  calib: () => openCalib(view), recal: () => openCalib('game'), shoot, calLive() { calib.live = true; calib.H = null; render(); }, calOk: () => calDone(true), calBack: () => calDone(false), turnL: () => turn(-1), turnR: () => turn(1),
+  calib: () => openCalib(view), recal: () => openCalib('game'), shoot, calLive() { const c = calib; Object.assign(c, { live: true, H: null, hit: null, warn: '', cx: C.cam.W / 2, cy: C.cam.Ht / 2 }); c.z = c.z0; render(); scout(c); }, fitBoard, calHelp, lens: pickLens, calRetry: () => openCalib(calib.back), async light() { await C.setLight(!C.cam.light); if (calib) render(); }, calOk: () => calDone(true), calBack: () => calDone(false), turnL: () => turn(-1), turnR: () => turn(1),
   camOn() { G.cam = true; ls.set('active', G); input = 'cam'; render(); camStart(); },
   resumeGame() { G = ls.get('active'); if (G) enter(); },
   leave() { const g = G; if (!g.events.length) { ls.del('active'); go('play'); return; }
@@ -425,6 +532,10 @@ document.addEventListener('click', e => {
   if (has('mult')) { mult = +d.mult; return paint(); }
   if (has('key')) { if (isBot()) return; const n = +d.key, m = !n ? 0 : mult; mult = 1; return throwDart([n, m, null, null], true); }
   if (has('slot')) { slot = slot === +d.slot ? -1 : +d.slot; if (input === 'cam' && slot >= 0) input = 'keys'; else if (slot < 0 && G.cam) input = 'cam'; return paint(); }
+  if (has('z')) return setZoom(zNow() * (d.z > 0 ? 1.25 : .8));
+  if (has('pt')) return pick1(+d.pt);
+  if (has('nudge')) { const k = region().w / stageBox().w * .7; movePt(k * ({ l: -1, r: 1 }[d.nudge] || 0), k * ({ u: -1, d: 1 }[d.nudge] || 0)); return loupe(true); }
+  if (has('lens')) { const b = calib.back; closeSheet(); return openCalib(b, d.lens); }
   if (has('span')) { sel.span = d.span; return render(); }
   if (has('del')) return ask('Spiel löschen?', 'Es verschwindet auch aus der Statistik.', 'Löschen', () => { D().games = D().games.filter(g => g.id !== d.del); D().gone.push(d.del); save(); render(); });
   if (has('pdel')) return ask('Spieler entfernen?', 'Seine Spiele bleiben im Verlauf stehen.', 'Entfernen', () => { D().players = D().players.filter(p => p.id !== d.pdel); D().gone.push(d.pdel); save(); render(); });
@@ -439,7 +550,7 @@ document.addEventListener('change', e => {
   if (t.id === 'setVoice' || t.id === 'setVib') { D().set[t.id === 'setVoice' ? 'voice' : 'vibrate'] = t.checked; D().setT = Date.now(); save(); }
 });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !sheet.hidden && !sheet.dataset.keep) closeSheet(); });
-let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (view === 'stats' && session.user) AFTER.stats(); if (view === 'calib') paintCal(); }, 150); });
+let rz; addEventListener('resize', () => { clearTimeout(rz); rz = setTimeout(() => { if (view === 'stats' && session.user) AFTER.stats(); if (view === 'calib' && calib?.z0) { const t = zNow(); calib.z0 = coverZoom(); if (!hwOn()) calib.z = calib.z0 * t; paintCal(); } }, 150); });
 session.onsync = () => { if (session.user && sheet.hidden && ['me', 'stats', 'train'].includes(view)) render(); };
 
 // ---------- Start ----------
