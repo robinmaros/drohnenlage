@@ -144,7 +144,7 @@ export function startWatch(on) {
   const grab = (size, src) => {
     if (!src && (!cam.video.videoWidth || cam.video.paused)) { cam.video.play().catch(() => {}); return null; }
     const q = src ? c0 : c, s = Math.min(1, size / Math.max(c.w, c.h)), w = Math.round(c.w * s), h = Math.round(c.h * s), x = canvas('g' + size, w, h);
-    x.imageSmoothingQuality = 'high'; x.fillRect(0, 0, w, h); x.drawImage(src || cam.video, q.x, q.y, c.w, c.h, 0, 0, w, h); return x.getImageData(0, 0, w, h);
+    x.imageSmoothingQuality = 'high'; x.clearRect(0, 0, w, h); x.drawImage(src || cam.video, q.x, q.y, c.w, c.h, 0, 0, w, h); return x.getImageData(0, 0, w, h);
   };
   const geoFor = img => {
     const s = img.width / c0.w, ox = c0.x - .5 + .5 / s, oy = c0.y - .5 + .5 / s, p = pp();

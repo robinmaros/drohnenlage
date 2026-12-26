@@ -229,6 +229,11 @@ VIEWS.game = () => `<section class="game"><header><button class="ico" data-do="l
   <div id="pcam" class="inp"><div id="cam"><svg></svg></div><div class="camrow"><span id="cammsg"></span><button data-do="recal">Neu einrichten</button></div></div><div id="pin" class="inp"></div></div>
   <footer><button class="sec" data-do="undo">${ICON.undo}Rückgängig</button><button class="pri" data-do="next" id="nx">Weiter</button></footer></section>`;
 AFTER.game = () => { paint(); attachVideo(); };
+/** Knapper Pfeil: das Feld auf der anderen Seite des nächsten Drahts. */
+function neighbour(d) {
+  for (let q = .4; q <= 3; q += .4) for (let a = 0; a < 24; a++) { const f = fieldAt(d.x + q * Math.cos(a * Math.PI / 12), d.y + q * Math.sin(a * Math.PI / 12)); if (label(f) !== label(d)) return f; }
+  return null;
+}
 function paint() {
   if (view !== 'game' || !G) return;
   const M = MODES[G.mode], p = S.P[S.cur], pl = G.players[S.cur];
@@ -250,6 +255,8 @@ function paint() {
   else if (G.mode === 'x01') hint = 'Erst ein Doppel zum Einstieg'; else if (aim) hint = `Ziel <kbd>${label(aim)}</kbd>`;
   $('#turn').innerHTML = `<div class="slots">${[0, 1, 2].map(i => { const d = S.darts[i], close = d && d.x != null && !pl.bot && G.cam && wireDistance(d.x, d.y) < 2.2; return `<button data-slot="${i}" ${d && !S.done && pl.bot == null ? '' : 'disabled'} class="${d ? 'hit m' + d.m : ''} ${slot === i ? 'edit' : ''} ${close ? 'close' : ''} ${i === S.darts.length - 1 ? 'new' : ''}" aria-label="Pfeil ${i + 1}${d ? ': ' + label(d) + ', antippen zum Ändern' : ''}">${d ? label(d) : '·'}${close ? '<small>knapp</small>' : ''}</button>`; }).join('')}<b class="sum">${total}${M.unit ? `<small>${M.unit}</small>` : ''}</b></div>
     <p class="aim">${slot >= 0 ? `Pfeil ${slot + 1} neu eingeben` : hint}</p>${G.learn && !S.darts.length && S.last && G.players[S.last.p].bot == null ? `<p class="tip">${esc(liveTip(G, S))}</p>` : ''}`;
+  const lastD = S.darts.at(-1), alt = G.cam && slot < 0 && !S.done && pl.bot == null && lastD?.x != null && wireDistance(lastD.x, lastD.y) < 2.2 && neighbour(lastD);
+  if (alt) $('.aim').insertAdjacentHTML('beforebegin', `<button class="sec alt" data-alt="${alt.n},${alt.m}">Knapp: war es ${label(alt)}?</button>`);
   // Eingabe
   $$('[data-input]').forEach(b => b.setAttribute('aria-pressed', b.dataset.input === input));
   $('#pcam').hidden = input !== 'cam'; const pin = $('#pin'); pin.hidden = input === 'cam';
@@ -546,6 +553,7 @@ document.addEventListener('click', e => {
   if (has('input')) { input = d.input; if (input !== 'cam') ls.set('input', input); paint(); return; }
   if (has('mult')) { mult = +d.mult; return paint(); }
   if (has('key')) { if (isBot()) return; const n = +d.key, m = !n ? 0 : mult; mult = 1; return throwDart([n, m, null, null], true); }
+  if (has('alt')) { const [n, m] = d.alt.split(',').map(Number); slot = S.darts.length - 1; return throwDart([n, m], true); }
   if (has('slot')) { slot = slot === +d.slot ? -1 : +d.slot; if (input === 'cam' && slot >= 0) input = 'keys'; else if (slot < 0 && G.cam) input = 'cam'; return paint(); }
   if (has('z')) calib.touched = true;
   if (has('z')) return setZoom(zNow() * (d.z > 0 ? 1.25 : .8));

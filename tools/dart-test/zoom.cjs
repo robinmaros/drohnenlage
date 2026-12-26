@@ -26,6 +26,10 @@ const srv = http.createServer((q, r) => { const f = path.join(root, q.url.split(
   // Neu einrichten, verstellen, abbrechen: Linse und Zoom kommen zurück, Spiel läuft mit Kamera weiter
   await p.click('[data-do=recal]'); await go(); await p.click('[data-z="-1"]'); await wait(200); await p.click('[data-do=lens]'); await p.click('[data-lens=weit]'); await p.waitForFunction(() => __s.id === 'weit'); await p.waitForSelector('[data-do=shoot]'); await wait(300); await p.click('[data-do=calBack]'); await p.waitForSelector('#cam video', { timeout: 20000 });
   const e = await st(); assert.deepEqual([e.id, e.torch], ['tele', true]); assert.ok(Math.abs(e.zoom - z) < .01);
+  // Pfeil 1,5 mm neben der Triple: Nachbarfeld mit einem Tipp übernehmen
+  await wait(1200); const N = scene(camera([-430, -160, 760], [0, 0, 0], 1050, 1280, 720, .02), [{ x: 0, y: 97.5, ax: .03, ay: -.12, spin: .8 }], { seed: 9 });
+  await p.evaluate(s => __put(s), Buffer.from(N.data.buffer).toString('base64')); await p.waitForSelector('[data-alt]', { timeout: 6000 }); const first = async () => p.$eval('.slots button', e => e.childNodes[0].textContent), was = await first();
+  console.log('Knapp:', was, '|', await p.textContent('[data-alt]')); await shot('33-knapp'); await p.click('[data-alt]'); assert.deepEqual([was, await first()].sort(), ['20', 'T20']); assert.equal(await p.$('[data-alt]'), null);
   // Handy gedreht: Einrichtung öffnet sich, Abbruch führt zurück ins Spiel
   await wait(800); await p.evaluate(() => __turn()); await p.waitForSelector('#stage', { timeout: 8000 }); await p.waitForSelector('[data-do=shoot]'); await wait(400); await p.click('[data-do=calBack]'); await p.waitForSelector('.game', { timeout: 20000 }); await wait(500); assert.equal(await p.$('#stage'), null);
   assert.deepEqual(errs, []); console.log('Zoomtest bestanden'); await b.close(); srv.close();

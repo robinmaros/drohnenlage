@@ -81,13 +81,14 @@ export class Tracker {
   /** Feinschliff im großen Bild. */
   refine(img) { let L = gray(img), k = 1; while (L.w > 640) { L = half(L); k *= 2; } const r = this.run(L, k / img.width, this.M, 8, 6); return r.share > .45 ? r.M : this.M; }
 }
-/** Holt das Bild auf die Lage des Ankers zurück. Was fehlt, kommt aus fill. */
+/** Holt das Bild auf die Lage des Ankers zurück. Was außerhalb des Kamerabilds liegt, kommt aus fill oder bleibt durchsichtig (Alpha 0) und zählt nicht mit. */
 export function steady(img, M, fill) {
   const { width: w, height: h, data: D } = img, o = new Uint8ClampedArray(w * h * 4);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const u = (x + .5) / w, v = (y + .5) / w, z = M[6] * u + M[7] * v + M[8], X = (M[0] * u + M[1] * v + M[2]) / z * w - .5, Y = (M[3] * u + M[4] * v + M[5]) / z * w - .5, i = (y * w + x) * 4;
-    if (!(X >= 0 && Y >= 0 && X < w - 1 && Y < h - 1)) { if (fill) { o[i] = fill.data[i]; o[i + 1] = fill.data[i + 1]; o[i + 2] = fill.data[i + 2]; } o[i + 3] = 255; continue; }
-    const a = X | 0, b = Y | 0, p = X - a, q = Y - b, j = (b * w + a) * 4, k = j + w * 4, A = (1 - p) * (1 - q), B = p * (1 - q), C = (1 - p) * q, E = p * q;
+    const a = X | 0, b = Y | 0, j = (b * w + a) * 4, k = j + w * 4;
+    if (!(X >= 0 && Y >= 0 && X < w - 1 && Y < h - 1) || D[j + 3] + D[j + 7] + D[k + 3] + D[k + 7] < 1020) { if (fill) for (let c = 0; c < 4; c++) o[i + c] = fill.data[i + c]; continue; }
+    const p = X - a, q = Y - b, A = (1 - p) * (1 - q), B = p * (1 - q), C = (1 - p) * q, E = p * q;
     for (let c = 0; c < 3; c++) o[i + c] = D[j + c] * A + D[j + 4 + c] * B + D[k + c] * C + D[k + 4 + c] * E; o[i + 3] = 255;
   }
   return { data: o, width: w, height: h };
