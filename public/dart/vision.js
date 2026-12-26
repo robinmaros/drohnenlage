@@ -1,6 +1,7 @@
 // Bildverarbeitung: Scheibe finden (Homographie) und neue Pfeile per Differenzbild erkennen.
 // Reines JavaScript ohne Bibliotheken; ein "Bild" ist {data: RGBA, width, height}.
 import { ORDER, R, fieldAt, wireDistance } from './board.js';
+import { Tracker, steady } from './track.js';
 
 // ---------- Homographie ----------
 export function solve(A, b) {
@@ -254,22 +255,33 @@ function bestShift(a, b, mask, g) {
   }
   return best;
 }
+/** Kleinster und größter Wert der 3x3-Nachbarschaft: Kanten dürfen um einen Bildpunkt wandern, ohne als Änderung zu zählen. */
+function range3(a) {
+  const { width: w, data: D } = a; if (a.rng) return a.rng;
+  let lo = new Uint8ClampedArray(D), hi = new Uint8ClampedArray(D);
+  for (const st of [4, w * 4]) { const L = new Uint8ClampedArray(lo), G = new Uint8ClampedArray(hi); for (let i = st; i < D.length - st; i++) { const p = lo[i - st], q = lo[i + st], m = hi[i - st], n = hi[i + st]; if (p < L[i]) L[i] = p; if (q < L[i]) L[i] = q; if (m > G[i]) G[i] = m; if (n > G[i]) G[i] = n; } lo = L; hi = G; }
+  return a.rng = { lo, hi };
+}
 /** Differenz a->b in "Farbstufen"; Schatten (gleichmäßige Abdunklung) zählt nur schwach. */
 function diffMap(a, b, mask) {
   const g = gains(a, b, mask), sh = bestShift(a, b, mask, g), w = a.width, h = a.height;
-  const D = new Float32Array(w * h), A = a.data, B = b.data;
+  const D = new Float32Array(w * h), T = new Float32Array(w * h), A = a.data, B = b.data, { lo, hi } = range3(a);
+  // Wie unruhig sind die Kanten gerade? Daraus folgt, wie weit sie wandern dürfen (0 = Stativ, 1 = ein Bildpunkt)
+  const e = [];
+  for (let i = 0; i < mask.length; i += 5) if (mask[i]) { const p = i * 4 + 1, q = p + (sh.dy * w + sh.dx) * 4, d = (hi[p] - lo[p]) * g[1]; if (d > 50 && B[q] !== undefined) e.push(Math.abs(B[q] - A[p] * g[1]) / d); }
+  e.sort((x, y) => x - y); const jit = e[e.length * .8 | 0] || 0, slack = jit < .1 ? 0 : Math.min(1, jit * 2.5);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = y * w + x; if (!mask[i]) continue;
     const u = x + sh.dx, v = y + sh.dy; if (u < 0 || v < 0 || u >= w || v >= h) continue;
     const p = i * 4, q = (v * w + u) * 4;
     const r0 = A[p] * g[0], g0 = A[p + 1] * g[1], b0 = A[p + 2] * g[2], r1 = B[q], g1 = B[q + 1], b1 = B[q + 2];
-    let d = Math.max(Math.abs(r1 - r0), Math.abs(g1 - g0), Math.abs(b1 - b0));
+    let d = 0, t = 0; for (let c = 0; c < 3; c++) { const z = B[q + c], o = A[p + c], u = hi[p + c], l = lo[p + c]; d = Math.max(d, z - (o + (u - o) * slack) * g[c], (o - (o - l) * slack) * g[c] - z); t = Math.max(t, z - u * g[c], l * g[c] - z); }
     const s0 = r0 + g0 + b0 + 12, s1 = r1 + g1 + b1 + 12, k = s1 / s0;
     if (k < .95 && k > .42 && s0 > 90) {
       const chroma = Math.max(Math.abs(r1 - r0 * k), Math.abs(g1 - g0 * k), Math.abs(b1 - b0 * k));
-      if (chroma < 10 + s0 * .015) d *= .3;
+      if (chroma < 10 + s0 * .015) { d *= .3; t *= .3; }
     }
-    D[i] = d;
+    D[i] = d; T[i] = t;
   }
   // 3x3-Glättung gegen Rauschen
   const O = new Float32Array(w * h);
@@ -277,7 +289,7 @@ function diffMap(a, b, mask) {
     const i = y * w + x;
     O[i] = (D[i] * 4 + (D[i - 1] + D[i + 1] + D[i - w] + D[i + w]) * 2 + D[i - w - 1] + D[i - w + 1] + D[i + w - 1] + D[i + w + 1]) / 16;
   }
-  return { D: O, shift: sh, gain: g };
+  return { D: O, T, slack, shift: sh, gain: g };
 }
 function components(D, w, h, thr, minArea) {
   const lab = new Int32Array(w * h), out = [], st = [];
@@ -338,7 +350,8 @@ function locateTip(px, D, w, h, geo, noise) {
   const near = px.filter(i => Math.abs(across(i, w, L)) < Math.max(2, 2.6 * mm)).map(i => along(i, w, L)).sort((a, b) => a - b);
   let tip = near.length ? near[Math.min(near.length - 1, 1)] : t0;
   // Dünne Stahlspitze: mit niedriger Schwelle entlang der Achse weiterlaufen
-  const low = Math.max(noise * 2.4, 7);
+  const body = px.filter(i => { const t = along(i, w, L); return t > tip && t < tip + 20 * mm && Math.abs(across(i, w, L)) < 2 * mm; }).map(i => D[i]).sort((a, b) => a - b);
+  const low = Math.max(noise * 3, 9, Math.min(30, (body[body.length >> 1] || 0) * .2));
   for (let t = tip - 1, gap = 0; t > tip - 14 * mm - 3 && gap < 3; t -= 1) {
     let m = 0;
     for (const o of [-1, 0, 1]) {
@@ -360,7 +373,7 @@ export function findDarts(before, after, geo, mask, empty) {
   const w = before.width, h = before.height, Hi = invert(geo.H);
   const c0 = project(geo.H, 0, 0), e = project(geo.H, 100, 0), e2 = project(geo.H, 0, 100);
   const mm = Math.sqrt(Math.hypot(e.x - c0.x, e.y - c0.y) * Math.hypot(e2.x - c0.x, e2.y - c0.y)) / 100;
-  const { D, shift, gain } = diffMap(before, after, mask);
+  const { D, T, slack, shift, gain } = diffMap(before, after, mask);
   const sample = []; for (let i = 0; i < D.length; i += 23) if (mask[i]) sample.push(D[i]);
   sample.sort((a, b) => a - b);
   const noise = sample[sample.length * .5 | 0] || 2, total = sample.length;
@@ -401,6 +414,8 @@ export function findDarts(before, after, geo, mask, empty) {
   const darts = [];
   if (area < .3) for (const px of groups) {
     if (px.length < 70 * mm * mm || px.length > 6500 * mm * mm) continue; // Krümel bzw. Hand
+    let core = 0; for (const i of px) if (T[i] > thr) core++;
+    if (core < Math.max(px.length * .3, 45 * mm * mm)) continue; // nur verrutschte Kanten
     if (!isNew(px)) continue;
     const t = locateTip(px, D, w, h, G, noise);
     if (t.len < Math.min(22 * mm, Math.max(6 * mm, t.vl * .4)) || (t.vl > 50 * mm && t.ratio < 1.5)) continue;
@@ -413,12 +428,18 @@ export function findDarts(before, after, geo, mask, empty) {
 }
 /** Anteil deutlich veränderter Pixel im Maskenbereich. */
 export function changed(a, b, mask, thr = 26) {
-  const g = gains(a, b, mask); let n = 0, m = 0;
+  const g = gains(a, b, mask), { lo, hi } = range3(a); let n = 0, m = 0;
   for (let i = 0; i < mask.length; i++) if (mask[i]) {
     n++; const p = i * 4;
-    if (Math.max(Math.abs(b.data[p] - a.data[p] * g[0]), Math.abs(b.data[p + 1] - a.data[p + 1] * g[1]), Math.abs(b.data[p + 2] - a.data[p + 2] * g[2])) > thr) m++;
+    for (let c = 0; c < 3; c++) if (b.data[p + c] - hi[p + c] * g[c] > thr || lo[p + c] * g[c] - b.data[p + c] > thr) { m++; break; }
   }
   return m / Math.max(1, n);
+}
+/** Größe des größten zusammenhängenden veränderten Flecks in Bildpunkten: ein schlanker Pfeil zählt, verstreutes Rauschen nicht. */
+export function blob(a, b, mask, thr = 24) {
+  const g = gains(a, b, mask), { lo, hi } = range3(a), w = a.width, D = new Float32Array(mask.length);
+  for (let i = 0; i < mask.length; i++) if (mask[i]) for (let c = 0; c < 3; c++) { const v = b.data[i * 4 + c]; D[i] = Math.max(D[i], v - hi[i * 4 + c] * g[c], lo[i * 4 + c] * g[c] - v); }
+  return components(D, w, a.height, thr, 3)[0]?.length || 0;
 }
 /** Maske: Scheibe plus Rand, in den die Pfeile hineinragen. */
 export function boardMask(H, w, h, radius = 262) {
@@ -429,13 +450,20 @@ export function boardMask(H, w, h, radius = 262) {
 
 /**
  * Beobachtet die Scheibe. grab(size) liefert den Kameraausschnitt mit längster Kante "size".
- * geoFor(img) liefert {H, pp, focal} passend zum Bild. Ereignisse: dart, cleared, moving, still, blocked
+ * geoFor(img) liefert {H, pp, focal} passend zum Bild. anchor: Bild, zu dem H gehört; ohne Angabe das erste.
+ * Jedes Bild wird erst auf den Anker zurückgerechnet, danach zählt nur noch, was sich auf der Scheibe ändert.
+ * Ereignisse: dart, cleared, moving, still, blocked, lost (Scheibe nicht mehr zu verfolgen: neu suchen und relocate rufen)
  */
 export class Watcher {
-  constructor({ grab, geoFor, on, small = 200, full = 900 }) {
-    Object.assign(this, { grab, geoFor, on, small, full });
-    this.reset();
+  constructor({ grab, geoFor, on, anchor, small = 240, full = 900 }) {
+    Object.assign(this, { grab, geoFor, on, small, full, lostAt: 0 });
+    this.reset(); if (anchor) this.follow(anchor);
   }
+  follow(img) { const Hi = invert(this.geoFor(img).H), w = img.width; this.tracker = new Tracker(img, (u, v) => { const p = project(Hi, u * w - .5, v * w - .5); return p.x * p.x + p.y * p.y < 225 * 225; }); }
+  /** Bewegung der Kamera seit der Eichung (auf die Breite des Ausschnitts normiert). */
+  get motion() { return this.tracker?.M; }
+  relocate(M) { this.tracker.M = M; this.lostAt = 0; this.prev = null; }
+  big() { const f = this.grab(this.full); return steady(f, this.tracker.refine(f), this.empty?.f); }
   reset() { this.ref = this.empty = this.prev = null; this.count = 0; this.lastMove = 0; this.state = ''; this.blockedSince = 0; }
   set(s) { if (s !== this.state) { this.state = s; this.on(s); } }
   masks(img, key) {
@@ -443,34 +471,47 @@ export class Watcher {
     if (this['k' + key] !== k) { this['k' + key] = k; this['m' + key] = boardMask(this.geoFor(img).H, img.width, img.height); }
     return this['m' + key];
   }
+  /** Gehört der Fund zum Flight oder Schaft eines gerade erkannten Pfeils? */
+  part(d, now, mm) { return this.last?.some(q => { if (now - q.t > 1500) return false; const x = d.px.x - q.px.x, y = d.px.y - q.px.y, a = (x * q.dir.x + y * q.dir.y) / mm, c = Math.abs(x * q.dir.y - y * q.dir.x) / mm; return a > 12 && a < 130 && c < 24; }); }
   tick(now) {
-    const s = this.grab(this.small); if (!s) return;
+    const raw = this.grab(this.small); if (!raw) return;
+    if (!this.tracker) this.follow(this.grab(this.full));
+    if (!this.tracker.track(raw)) { // Hand davor oder Kamera stark verschoben
+      this.lastMove = now; this.prev = null; this.lostAt ||= now; this.set('blocked');
+      if (now - this.lostAt > 1500) { this.lostAt = now; this.on('lost'); }
+      return;
+    }
+    this.lostAt = 0;
+    const s = steady(raw, this.tracker.M, this.empty?.s);
     const m = this.masks(s, 'S');
     if (!this.prev) { this.prev = s; this.lastMove = now; return; }
-    const move = changed(this.prev, s, m, 22); this.prev = s;
+    const move = changed(this.prev, s, m, 34); this.prev = s;
     if (move > .004) { this.lastMove = now; this.set('moving'); return; }
     if (now - this.lastMove < 350) return;
     if (!this.ref) {
-      const f = this.grab(this.full);
+      const f = this.big();
       this.ref = this.empty = { s, f }; this.refAt = now; this.set('still'); return;
     }
     const diff = changed(this.ref.s, s, m);
-    if (diff < .0025) {
+    const spot = blob(this.ref.s, s, m), min = 1e-4 * s.width * s.height;
+    if (spot < min) {
+      this.tries = this.seen = 0;
       this.blockedSince = 0; this.set('still');
       if (now - this.refAt > 4000) { // langsamen Lichtwechsel mitnehmen
-        const f = this.grab(this.full); const was = this.ref; this.ref = { s, f }; this.refAt = now;
+        const f = this.big(); const was = this.ref; this.ref = { s, f }; this.refAt = now;
         if (this.empty === was || !this.count) this.empty = this.ref;
       }
       return;
     }
-    const f = this.grab(this.full), cur = { s, f };
-    if (this.count && changed(this.empty.s, s, m) < .0035) {
+    if (!this.seen) { this.seen = 1; return; } // erst zählen, wenn der Fleck bleibt
+    const f = this.big(), cur = { s, f };
+    if (this.count && blob(this.empty.s, s, m) < min * 1.5) {
       this.ref = this.empty = cur; this.refAt = now; this.count = 0; this.set('still'); this.on('cleared'); return;
     }
     if (diff > .3) {
       if (!this.blockedSince) this.blockedSince = now;
       this.set('blocked');
-      if (now - this.blockedSince > 9000) { this.on('lost'); this.reset(); }
+      if (now - this.blockedSince > 9000) { this.on('reset'); this.reset(); }
       return;
     }
     this.blockedSince = 0;
@@ -480,8 +521,13 @@ export class Watcher {
     }
     const r = findDarts(this.ref.f, f, this.geoFor(f), this.masks(f, 'F'), this.count ? this.empty.f : null);
     if (!r.darts.length && r.area > .06) { this.set('blocked'); return; } // Hand oder Kopf im Bild
-    this.ref = cur; this.refAt = now;
-    for (const d of r.darts) { this.count++; this.on('dart', d); }
+    // Nichts Eindeutiges: gleich noch einmal hinsehen, statt den Pfeil in die Vorlage zu übernehmen
+    if (!r.darts.length && (this.tries = (this.tries || 0) + 1) < 6) { this.lastMove = now; return; }
+    this.tries = 0; this.ref = cur; this.refAt = now;
+    for (const d of r.darts) {
+      if (this.part(d, now, r.mm)) continue;
+      this.last = [...(this.last || []).filter(q => now - q.t < 1500), { ...d, t: now }]; this.count++; this.on('dart', d);
+    }
     this.set('still');
   }
 }

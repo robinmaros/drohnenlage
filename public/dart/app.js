@@ -144,7 +144,7 @@ async function camStart() {
   ls.set('reopen', Date.now()); // im Artefakt lädt die Kamerafreigabe die Seite neu: dann hierher zurück
   try { await C.openCamera(); ls.del('reopen'); } catch (e) { if (G !== g) return; G.cam = false; if (input === 'cam') input = 'board'; ls.set('active', G); render(); toast(e.message); return; }
   if (G !== g) { C.closeCamera(); return; }
-  if (!C.useSaved()) { openCalib('game'); return; }
+  if (!C.cam.ready) { camMsg = 'Ich suche die Scheibe …'; paintCam(); const ok = await C.locate(); if (G !== g || view !== 'game') return; if (!ok) { openCalib('game'); return; } }
   attachVideo(); C.startWatch(onCam);
 }
 function attachVideo() {
@@ -154,9 +154,10 @@ function attachVideo() {
   Object.assign(v.style, { width: C.cam.W / c.w * 100 + '%', left: -c.x / c.w * 100 + '%', top: -c.y / c.h * 100 + '%' });
   $('svg', h).setAttribute('viewBox', `${c.x} ${c.y} ${c.w} ${c.h}`); v.play().catch(() => {});
 }
-const CAMTEXT = { still: 'Bereit', moving: 'Bewegung …', blocked: 'Scheibe verdeckt', lost: 'Bild hat sich verändert, ich setze neu an' };
+const CAMTEXT = { still: 'Bereit', moving: 'Bewegung …', blocked: 'Scheibe verdeckt oder Handy bewegt', reset: 'Bild hat sich verändert, ich setze neu an' };
 function onCam(ev, d) {
   if (!G || view !== 'game') return;
+  if (ev === 'track') return paintCam(true);
   if (ev === 'turned') { toast('Das Handy wurde gedreht. Richte die Kamera kurz neu ein.'); openCalib('game'); return; }
   if (ev === 'dart') {
     if (isBot() || S.done) return;
@@ -225,7 +226,7 @@ function tickPlan(g) {
 VIEWS.game = () => `<section class="game"><header><button class="ico" data-do="leave" aria-label="Spiel verlassen">${ICON.back}</button><h1>${esc(MODES[G.mode].title(G.opts))}</h1><span id="stat"></span></header>
   <div class="left"><div id="score"></div><div id="turn"></div></div>
   <div class="right"><div class="tabs">${(G.cam ? [['cam', 'Kamera']] : []).concat([['board', 'Scheibe'], ['keys', 'Tasten']]).map(([k, t]) => `<button data-input="${k}">${t}</button>`).join('')}${G.cam ? '' : `<button data-do="camOn">${ICON.cam}Kamera an</button>`}</div>
-  <div id="pcam" class="inp"><div id="cam"><svg></svg></div><div class="camrow"><span id="cammsg"></span><button data-do="recal">Neu eichen</button></div></div><div id="pin" class="inp"></div></div>
+  <div id="pcam" class="inp"><div id="cam"><svg></svg></div><div class="camrow"><span id="cammsg"></span><button data-do="recal">Neu einrichten</button></div></div><div id="pin" class="inp"></div></div>
   <footer><button class="sec" data-do="undo">${ICON.undo}Rückgängig</button><button class="pri" data-do="next" id="nx">Weiter</button></footer></section>`;
 AFTER.game = () => { paint(); attachVideo(); };
 function paint() {
@@ -260,11 +261,13 @@ function paint() {
   $('[data-do=undo]').disabled = !G.events.length || !!S.done;
   paintCam();
 }
-function paintCam() {
+let seenAt = '';
+function paintCam(track) {
+  if (track) { const H = C.liveH(); if (!H) return; const p = project(H, 0, 100), q = project(H, 100, 0), k = [p.x, p.y, q.x, q.y].map(v => Math.round(v * 2)).join(); if (k === seenAt) return; seenAt = k; }
   const m = $('#cammsg'); if (!m) return; m.textContent = camMsg || 'Bereit';
   const v = $('#cam svg'); if (!v || !C.cam.H) return;
   const u = C.crop().w / 300;
-  v.innerHTML = rings(C.cam.H, u * .8, .35) + S.darts.map((d, i) => { if (d.x == null || G.players[S.cur].bot != null) return ''; const p = project(C.cam.H, d.x, d.y); return `<g class="dart" transform="translate(${p.x} ${p.y}) scale(${u})"><circle r="5"/><path d="M-9 0h5M4 0h5M0 -9v5M0 4v5"/><text x="9" y="-7">${label(d)}</text></g>`; }).join('');
+  const H = C.liveH(); v.innerHTML = rings(H, u * .8, .5) + S.darts.map((d, i) => { if (d.x == null || G.players[S.cur].bot != null) return ''; const p = project(H, d.x, d.y); return `<g class="dart" transform="translate(${p.x} ${p.y}) scale(${u})"><circle r="5"/><path d="M-9 0h5M4 0h5M0 -9v5M0 4v5"/><text x="9" y="-7">${label(d)}</text></g>`; }).join('');
 }
 const rings = (H, w, o) => [R.outerBull, R.trebleIn, R.trebleOut, R.doubleIn, R.doubleOut].map(r => `<polygon fill="none" stroke="#7dffb4" stroke-opacity="${o}" stroke-width="${w}" points="${[...Array(60)].map((_, i) => { const p = project(H, r * Math.sin(i * Math.PI / 30), r * Math.cos(i * Math.PI / 30)); return p.x.toFixed(1) + ',' + p.y.toFixed(1); }).join(' ')}"/>`).join('');
 function cricketTable() {
@@ -286,10 +289,10 @@ function showResult() {
 // ---------- Kamera einrichten ----------
 // Ausschnitt: z = Lupe im Bild (1 = ganzes Bild), cx/cy = Mitte in Bildpunkten. Der Kamerazoom (C.cam.hw) kommt dazu.
 async function openCalib(back, device) {
-  C.stopWatch(); view = 'calib'; calib = { back, busy: 'Kamera startet …', z: 1, sel: 0 }; const c = calib; render();
+  C.stopWatch(); C.cam.ready = false; view = 'calib'; calib = { back, busy: 'Kamera startet …', z: 1, sel: 0 }; const c = calib; render();
   try { await C.openCamera(device); } catch (e) { if (calib === c) { calib = { back, err: e.message }; render(); } return; }
   if (calib !== c) { if (view !== 'game') C.closeCamera(); return; }
-  c.busy = ''; c.live = true; c.cx = C.cam.W / 2; c.cy = C.cam.Ht / 2; render(); c.z = coverZoom(); paintCal(); scout(c);
+  c.busy = ''; c.live = true; c.cx = C.cam.W / 2; c.cy = C.cam.Ht / 2; render(); c.z = coverZoom(); C.lockFocus(false); paintCal(); scout(c, !!device || !!C.saved()?.device);
 }
 const stageBox = () => { const e = $('#stage'); return { w: e?.clientWidth || 360, h: e?.clientHeight || 500 }; };
 const coverZoom = () => { const b = stageBox(), a = b.w / b.h, r = C.cam.W / C.cam.Ht; return Math.max(a / r, r / a); };
@@ -306,36 +309,49 @@ const zNow = () => hwOn() ? C.cam.hw * calib.z / calib.z0 : calib.z / calib.z0;
 function setZoom(t, at) {
   const c = calib; if (!c || c.busy) return; t = Math.min(zMax(), Math.max(hwOn() ? zMin() : 1 / c.z0, t));
   const r = region(), b = stageBox(), q = at && { x: r.x + at.x / b.w * r.w, y: r.y + at.y / b.h * r.h };
-  if (hwOn()) { const h = Math.min(C.cam.zoom.max, t); if (Math.abs(h - C.cam.hw) > .005) { C.hwZoom(h); c.gen = (c.gen || 0) + 1; c.hit = null; } c.z = c.z0 * t / h; }
+  if (hwOn()) { const h = Math.min(C.cam.zoom.max, t); if (Math.abs(h - C.cam.hw) > .005) { C.hwZoom(h); c.gen = (c.gen || 0) + 1; c.hit = c.fine = null; } c.z = c.z0 * t / h; }
   else { c.z = c.z0 * t; if (q) { const n = region(); c.cx += q.x - (n.x + at.x / b.w * n.w); c.cy += q.y - (n.y + at.y / b.h * n.h); } }
   paintCal();
 }
 /** Anteil der Bildhöhe/-breite, den die Scheibe im sichtbaren Ausschnitt füllt. */
 function fill(H) { const r = region(), P = [0, 90, 180, 270].map(d => project(H, 200 * Math.sin(d * Math.PI / 180), 200 * Math.cos(d * Math.PI / 180))); return Math.max((P[1].x - P[3].x) / r.w, (P[2].y - P[0].y) / r.h); }
-function fitBoard() {
+function fitBoard(auto) {
   const c = calib, H = c.live ? c.hit : c.H; if (!H) return; const m = project(H, 0, 0), k = .86 / fill(H);
   // Vergrößert die Kamera selbst, bleibt die Bildmitte stehen: nur so weit, dass die Scheibe im Bild bleibt.
-  if (hwOn()) { const off = Math.max(Math.abs(m.x / C.cam.W - .5), Math.abs(m.y / C.cam.Ht - .5)); setZoom(zNow() * Math.min(k, off > .02 ? Math.max(1, .3 / off) : k)); if (off > .06) toast('Dreh das Handy so, dass die Scheibe in der Bildmitte liegt.'); }
+  if (hwOn()) { const off = Math.max(Math.abs(m.x / C.cam.W - .5), Math.abs(m.y / C.cam.Ht - .5)); setZoom(zNow() * Math.min(k, off > .02 ? Math.max(1, .3 / off) : k)); if (off > .06 && auto !== true) toast('Dreh das Handy so, dass die Scheibe in der Bildmitte liegt.'); }
   else { c.cx = m.x; c.cy = m.y; setZoom(zNow() * k); }
 }
-/** Sucht im Livebild laufend nach der Scheibe und sagt, was noch zu verbessern ist. */
-async function scout(c) {
-  while (calib === c && c.live) {
-    const g = c.gen, r = document.hidden ? null : await C.detect(C.cam.video, region(), true).catch(() => null);
-    if (calib !== c || !c.live) return;
-    if (g === c.gen) { c.hit = r?.ok ? r.H : null; paintCal(); }
-    await new Promise(k => setTimeout(k, 250));
+/** Sucht im Livebild laufend nach der Scheibe, wählt Linse und Zoom und misst sie genau aus. */
+async function scout(c, lensDone) {
+  let fits = 0; const t0 = Date.now(), here = () => calib === c && c.live;
+  while (here()) {
+    const g = c.gen;
+    if (!document.hidden) {
+      const img = c.hit ? C.still() : null, r = await C.detect(img || C.cam.video, region(), !img, c.hit).catch(() => null);
+      if (!here()) return;
+      if (g === c.gen) { c.hit = r?.ok ? r.H : null; c.fine = img && r?.ok ? { H: r.H, img } : null; paintCal(); }
+      // Einmal alle Rückkameras vergleichen, sobald die Scheibe da ist oder die erste Linse nichts findet
+      if (!lensDone && C.cam.lenses.length > 1 && (c.hit || Date.now() - t0 > 5000)) {
+        lensDone = true; c.busy = 'Ich suche die beste Linse …'; paintCal();
+        await C.bestLens((k, n) => { if (!here()) return false; c.busy = `Ich suche die beste Linse (${k} von ${n}) …`; paintCal(); }).catch(() => C.openCamera().catch(() => {}));
+        if (!here()) { if (view !== 'game' && view !== 'calib') C.closeCamera(); return; }
+        if (!C.cam.stream) { calib = { back: c.back, err: 'Die Kamera lässt sich nicht starten.' }; render(); return; }
+        Object.assign(c, { busy: '', hit: null, fine: null, cx: C.cam.W / 2, cy: C.cam.Ht / 2 }); c.z = c.z0 = coverZoom(); fits = 0; render(); continue;
+      }
+      if (c.hit && !c.touched && fits < 2) { const f = fill(c.hit); if (f < .7 || f > 1) { fits++; fitBoard(true); await new Promise(k => setTimeout(k, 500)); } }
+    }
+    await new Promise(k => setTimeout(k, 200));
   }
 }
 function advice() {
-  const c = calib; if (c.busy) return ['', c.busy]; if (!c.live) return ['', c.warn || 'Sitzen die grünen Ringe auf den Drähten?'];
-  if (!c.hit) return ['bad', 'Ich suche die Scheibe. Zoom heran, bis sie das Bild füllt, die 20 oben.'];
-  const f = fill(c.hit);
-  if (f < .55) return ['mid', 'Scheibe gefunden, aber klein. Tipp auf „Einpassen“ oder zoom heran.'];
-  if (f > 1.08) return ['mid', 'Zu nah: Die Scheibe ist angeschnitten.'];
-  if (!C.angleOk(c.hit)) return ['mid', 'Zu frontal. Stell das Handy weiter zur Seite oder tiefer.'];
-  return ['good', 'Sieht gut aus. Pfeile heraus und auslösen.'];
+  const c = calib; if (c.busy) return ['', c.busy]; if (!c.live) return ['', 'Zieh die vier Punkte auf die Drahtkreuzungen am Doppelring.'];
+  if (!c.hit) return ['bad', 'Richte das Handy auf die Scheibe'];
+  if (!c.fine) return ['bad', 'Scheibe gefunden, kurz halten …'];
+  if (fill(c.hit) < .35) return ['mid', 'Erkannt, aber sehr klein. Geh näher heran.'];
+  if (!C.angleOk(c.hit)) return ['mid', 'Erkannt. Etwas schräger zählt die Kamera genauer.'];
+  return ['good', 'Scheibe erkannt'];
 }
+function calGo() { const c = calib; if (!c?.fine) return; Object.assign(c, c.fine); calDone(true); }
 VIEWS.calib = () => {
   const c = calib;
   if (c.err) return `<section class="page"><button class="back" data-do="calBack">${ICON.back}Zurück</button><h1>Kamera einrichten</h1><div class="empty"><p>${esc(c.err)}</p><div class="acts"><button class="pri" data-do="calRetry">Noch einmal versuchen</button><button class="sec" data-do="calBack">Ohne Kamera weiter</button></div></div></section>`;
@@ -343,7 +359,8 @@ VIEWS.calib = () => {
   return `<section class="shoot"><div id="stage"><canvas id="shot"></canvas><svg id="ov"></svg><canvas id="loupe" width="220" height="220" hidden></canvas></div>
     <header><button class="glass ico" data-do="calBack" aria-label="Zurück">${ICON.back}</button><p id="adv" role="status"></p>${live ? `<button class="glass ico" data-do="calHelp" aria-label="Hilfe zum Aufstellen">?</button>` : '<span class="ico"></span>'}</header>
     <div class="ctl"><div class="zoom"><button class="glass" data-z="-1" aria-label="Weiter weg">−</button><input type="range" id="zr" min="0" max="100" step="0.5" aria-label="Zoom"><button class="glass" data-z="1" aria-label="Näher heran">+</button><output id="zv"></output></div>
-    ${live ? `<div class="tools"><button data-do="fitBoard" id="fitb">${ICON.fit}<span>Einpassen</span></button><button class="shutter" data-do="shoot" aria-label="Scheibe erkennen" ${c.busy ? 'disabled' : ''}><i></i></button>${C.cam.torch ? `<button data-do="light" aria-pressed="${C.cam.light}">${ICON.light}<span>Licht</span></button>` : ''}${C.cam.lenses.length > 1 ? `<button data-do="lens">${ICON.lens}<span>Objektiv</span></button>` : C.cam.torch ? '' : '<span></span>'}</div>`
+    ${live ? `<div class="tools">${C.cam.torch ? `<button data-do="light" aria-pressed="${C.cam.light}">${ICON.light}<span>Licht</span></button>` : ''}${C.cam.lenses.length > 1 ? `<button data-do="lens">${ICON.lens}<span>Linse</span></button>` : ''}<button data-do="shoot">${ICON.fit}<span>Von Hand</span></button></div>
+      <button class="pri big" id="calgo" data-do="calGo" disabled>${c.back === 'game' ? 'Los geht’s' : 'Fertig'}</button>`
       : `<div class="nudge"><div class="seg pts">${CAL_NAMES.map((n, i) => `<button data-pt="${i}" aria-pressed="${c.sel === i}">${n}</button>`).join('')}</div><div class="pad">${[['l', '←', 'links'], ['u', '↑', 'oben'], ['d', '↓', 'unten'], ['r', '→', 'rechts']].map(([k, t, n]) => `<button class="sec" data-nudge="${k}" aria-label="Punkt nach ${n}">${t}</button>`).join('')}<button class="sec" data-do="turnL" aria-label="Zahlen ein Feld nach links drehen">↺ 20</button><button class="sec" data-do="turnR" aria-label="Zahlen ein Feld nach rechts drehen">20 ↻</button></div></div>
       <div class="acts two2"><button class="sec" data-do="calLive">Neues Bild</button><button class="pri" data-do="calOk">Passt so</button></div>`}</div></section>`;
 };
@@ -353,7 +370,7 @@ AFTER.calib = () => {
   const x = s.getContext('2d');
   (function draw() {
     if (calib !== c || !s.isConnected) return;
-    if (c.live && C.size1()) { c.cx = C.cam.W / 2; c.cy = C.cam.Ht / 2; c.z = c.z0 = coverZoom(); c.gen = (c.gen || 0) + 1; c.hit = null; paintCal(); }
+    if (c.live && C.size1()) { c.cx = C.cam.W / 2; c.cy = C.cam.Ht / 2; c.z = c.z0 = coverZoom(); c.gen = (c.gen || 0) + 1; c.hit = c.fine = null; paintCal(); }
     const b = stageBox(), d = Math.min(2, devicePixelRatio || 1), w = Math.round(b.w * d), h = Math.round(b.h * d); if (s.width !== w || s.height !== h) { s.width = w; s.height = h; }
     const r = region(), k = w / r.w; x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = '#000'; x.fillRect(0, 0, w, h); x.setTransform(k, 0, 0, k, -r.x * k, -r.y * k);
     try { x.drawImage(c.live ? C.cam.video : c.img, 0, 0); } catch { /* noch kein Bild */ }
@@ -361,14 +378,12 @@ AFTER.calib = () => {
   })();
   paintCal();
 };
-async function shoot() {
+/** Von Hand: Standbild mit vier Punkten, ausgehend von dem, was schon erkannt ist. */
+function shoot() {
   const c = calib; if (!c?.live || c.busy) return;
-  c.img = C.still(); c.live = false; c.H = null; c.busy = 'Ich vermesse die Scheibe …'; c.z0 = coverZoom(); buzz(30); render();
-  const r = await C.detect(c.img, region(), false, c.hit); if (calib !== c) return;
-  c.busy = '';
-  if (r?.ok) { c.H = r.H; c.warn = C.angleOk(r.H) ? '' : 'Erkannt, aber fast frontal: Flights verdecken die Spitzen. Besser weiter seitlich aufstellen.'; }
-  else { const v = region(), q = Math.min(v.w, v.h) * .36; c.H = homography(CAL, CAL.map(p => ({ x: c.cx + p.x / 170 * q, y: c.cy - p.y / 170 * q }))); c.warn = 'Nicht sicher erkannt. Zieh die vier Punkte auf die Drahtkreuzungen am Doppelring, oder mach ein neues Bild mit mehr Licht.'; }
-  c.pts = CAL.map(p => project(c.H, p.x, p.y)); render(); if (r?.ok) { const f = fill(c.H); if (f < .8) fitBoard(); }
+  c.img = c.fine?.img || C.still(); c.live = false; c.z0 = coverZoom();
+  if (c.fine) c.H = c.fine.H; else { const v = region(), q = Math.min(v.w, v.h) * .36; c.H = homography(CAL, CAL.map(p => ({ x: c.cx + p.x / 170 * q, y: c.cy - p.y / 170 * q }))); }
+  c.pts = CAL.map(p => project(c.H, p.x, p.y)); render(); if (c.fine) fitBoard();
 }
 function paintCal() {
   const o = $('#ov'), c = calib; if (!o || !C.cam.W || !c.z0) return;
@@ -380,7 +395,7 @@ function paintCal() {
   else o.innerHTML = '';
   const [k, t] = advice(), a = $('#adv'); if (a.textContent !== t) a.textContent = t; a.className = k;
   const z = $('#zr'), lo = Math.log(zMin()), hi = Math.log(zMax()); if (document.activeElement !== z || !c.sliding) z.value = (Math.log(Math.max(zMin(), zNow())) - lo) / (hi - lo) * 100;
-  $('#zv').textContent = f1(zNow()) + '×'; const fb = $('#fitb'); if (fb) fb.disabled = !c.hit;
+  $('#zv').textContent = f1(zNow()) + '×'; const go = $('#calgo'); if (go) go.disabled = !c.fine || !!c.busy;
 }
 const ptr = new Map(); let drag = -1, pinch = null;
 const local = e => { const r = $('#stage').getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
@@ -392,13 +407,13 @@ app.addEventListener('pointerdown', e => {
 });
 app.addEventListener('pointermove', e => {
   const o = ptr.get(e.pointerId); if (!o || view !== 'calib') return; const n = local(e), r = region(), k = r.w / stageBox().w; ptr.set(e.pointerId, n);
-  if (ptr.size === 2 && pinch) { const [a, b] = [...ptr.values()]; setZoom(pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / Math.max(20, pinch.d), { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }); return; }
+  if (ptr.size === 2 && pinch) { calib.touched = true; const [a, b] = [...ptr.values()]; setZoom(pinch.z * Math.hypot(a.x - b.x, a.y - b.y) / Math.max(20, pinch.d), { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }); return; }
   if (drag >= 0) { movePt((n.x - o.x) * k * .6, (n.y - o.y) * k * .6); loupe(n.x < stageBox().w / 2); return; }
   calib.cx -= (n.x - o.x) * k; calib.cy -= (n.y - o.y) * k; paintCal();
 });
 for (const n of ['pointerup', 'pointercancel']) app.addEventListener(n, e => { if (!ptr.delete(e.pointerId)) return; pinch = null; drag = -1; const l = $('#loupe'); if (l) l.hidden = true; });
 app.addEventListener('wheel', e => { if (view !== 'calib' || !e.target.closest('#stage') || !calib.z0) return; e.preventDefault(); setZoom(zNow() * Math.exp(-e.deltaY / 400), local(e)); }, { passive: false });
-app.addEventListener('input', e => { if (e.target.id !== 'zr') return; calib.sliding = true; const lo = Math.log(zMin()), hi = Math.log(zMax()); setZoom(Math.exp(lo + (hi - lo) * e.target.value / 100)); });
+app.addEventListener('input', e => { if (e.target.id !== 'zr') return; calib.sliding = calib.touched = true; const lo = Math.log(zMin()), hi = Math.log(zMax()); setZoom(Math.exp(lo + (hi - lo) * e.target.value / 100)); });
 app.addEventListener('change', e => { if (e.target.id === 'zr') calib.sliding = false; });
 function pick1(i) { calib.sel = i; $$('[data-pt]').forEach(b => b.setAttribute('aria-pressed', +b.dataset.pt === i)); paintCal(); }
 function movePt(dx, dy) {
@@ -412,13 +427,13 @@ function loupe(right) {
   x.setTransform(1, 0, 0, 1, 0, 0); x.fillStyle = '#000'; x.fillRect(0, 0, 220, 220); const k = 110 / z; x.setTransform(k, 0, 0, k, 110 - p.x * k, 110 - p.y * k); x.drawImage(calib.img, 0, 0);
   x.setTransform(1, 0, 0, 1, 0, 0); x.strokeStyle = '#7dffb4'; x.lineWidth = 2; x.beginPath(); x.moveTo(110, 70); x.lineTo(110, 150); x.moveTo(70, 110); x.lineTo(150, 110); x.stroke();
 }
-function calHelp() { openSheet(`<h2>So steht das Handy richtig</h2><ol class="how"><li>Fest auf Stativ oder Regal, etwa 1 bis 1,5 m neben oder unter der Scheibe. Danach nicht mehr bewegen.</li><li><b>Schräg</b> auf die Scheibe schauen, nicht von vorn. So bleibt die Pfeilspitze sichtbar.</li><li>Mit zwei Fingern oder dem Regler zoomen, bis die Scheibe das Bild gut füllt.</li><li>Helles, gleichmäßiges Licht hilft am meisten.</li></ol><div class="acts"><button class="pri" data-do="close">Alles klar</button></div>`); }
+function calHelp() { openSheet(`<h2>So steht das Handy richtig</h2><ol class="how"><li>Auf Stativ oder Regal, etwa 1 bis 1,5 m neben oder unter der Scheibe. Kleine Erschütterungen gleicht die App aus.</li><li><b>Schräg</b> auf die Scheibe schauen, nicht von vorn. So bleibt die Pfeilspitze sichtbar.</li><li>Linse und Zoom wählt die App selbst. Mit zwei Fingern oder dem Regler kannst du nachhelfen.</li><li>Helles, gleichmäßiges Licht hilft am meisten.</li></ol><div class="acts"><button class="pri" data-do="close">Alles klar</button></div>`); }
 function pickLens() { openSheet(`<h2>Objektiv wählen</h2><div class="modes in">${C.cam.lenses.map((d, i) => `<button class="row" data-lens="${esc(d.deviceId)}"><b>${esc(d.label || 'Kamera ' + (i + 1))}</b>${d.deviceId === C.cam.device ? '<span>aktiv</span>' : ''}</button>`).join('')}</div>`); }
 function turn(k) { const a = k * 18 * Math.PI / 180; const src = CAL.map(p => ({ x: p.x * Math.cos(a) + p.y * Math.sin(a), y: p.y * Math.cos(a) - p.x * Math.sin(a) })); calib.pts = src.map(p => project(calib.H, p.x, p.y)); calib.H = homography(CAL, calib.pts); paintCal(); }
 function calDone(ok) {
-  const b = calib.back; if (ok) C.setCalibration(calib.H); calib = null;
+  const b = calib.back; if (ok) C.setCalibration(calib.H, calib.img); calib = null;
   // Abgebrochen: Objektiv und Zoom der letzten Einrichtung wiederherstellen, sonst ohne Kamera weiter
-  if (b === 'game' && G && !ok) { const g = G, back = on => { if (G !== g) { C.closeCamera(); return; } if (!on) { G.cam = false; C.closeCamera(); } enter(); }; if (!C.saved()) return back(false); return C.openCamera().then(() => back(C.useSaved()), () => back(false)); }
+  if (b === 'game' && G && !ok) { const g = G, back = on => { if (G !== g) { C.closeCamera(); return; } if (!on) { G.cam = false; C.closeCamera(); } enter(); }; if (!C.saved()) return back(false); return C.openCamera().then(() => C.locate()).then(back, () => back(false)); }
   if (b === 'game' && G) { enter(); } else { C.closeCamera(); if (ok) toast('Kamera ist eingerichtet.'); go(b === 'me' ? 'me' : 'play'); }
 }
 
@@ -492,7 +507,7 @@ const ask = (t, p, yes, f) => { confirmYes = f; openSheet(`<h2>${t}</h2><p>${p}<
 const DO = {
   toggleAuth() { mode = mode === 'new' ? 'login' : 'new'; render(); }, guest() { store.guest(); view = 'play'; render(); },
   start: begin, undo, next, close: closeSheet, yes() { const f = confirmYes; closeSheet(); f?.(); },
-  calib: () => openCalib(view), recal: () => openCalib('game'), shoot, calLive() { const c = calib; Object.assign(c, { live: true, H: null, hit: null, warn: '', cx: C.cam.W / 2, cy: C.cam.Ht / 2 }); c.z = c.z0; render(); scout(c); }, fitBoard, calHelp, lens: pickLens, calRetry: () => openCalib(calib.back), async light() { await C.setLight(!C.cam.light); if (calib) render(); }, calOk: () => calDone(true), calBack: () => calDone(false), turnL: () => turn(-1), turnR: () => turn(1),
+  calib: () => openCalib(view), recal: () => openCalib('game'), shoot, calGo, calLive() { const c = calib; Object.assign(c, { live: true, H: null, hit: null, fine: null, cx: C.cam.W / 2, cy: C.cam.Ht / 2 }); c.z = c.z0; render(); scout(c, true); }, calHelp, lens: pickLens, calRetry: () => openCalib(calib.back), async light() { await C.setLight(!C.cam.light); if (calib) render(); }, calOk: () => calDone(true), calBack: () => calDone(false), turnL: () => turn(-1), turnR: () => turn(1),
   camOn() { G.cam = true; ls.set('active', G); input = 'cam'; render(); camStart(); },
   resumeGame() { G = ls.get('active'); if (G) enter(); },
   leave() { const g = G; if (!g.events.length) { ls.del('active'); go('play'); return; }
@@ -532,6 +547,7 @@ document.addEventListener('click', e => {
   if (has('mult')) { mult = +d.mult; return paint(); }
   if (has('key')) { if (isBot()) return; const n = +d.key, m = !n ? 0 : mult; mult = 1; return throwDart([n, m, null, null], true); }
   if (has('slot')) { slot = slot === +d.slot ? -1 : +d.slot; if (input === 'cam' && slot >= 0) input = 'keys'; else if (slot < 0 && G.cam) input = 'cam'; return paint(); }
+  if (has('z')) calib.touched = true;
   if (has('z')) return setZoom(zNow() * (d.z > 0 ? 1.25 : .8));
   if (has('pt')) return pick1(+d.pt);
   if (has('nudge')) { const k = region().w / stageBox().w * .7; movePt(k * ({ l: -1, r: 1 }[d.nudge] || 0), k * ({ u: -1, d: 1 }[d.nudge] || 0)); return loupe(true); }

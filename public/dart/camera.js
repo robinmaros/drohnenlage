@@ -1,4 +1,5 @@
 // Kamera: Videostrom, Ausschnitte für die Erkennung und Eichung.
+import { mul } from './track.js';
 import { project, rescale, Watcher, obliqueness, invert } from './vision.js';
 import { ls } from './store.js';
 
@@ -24,7 +25,7 @@ export async function openCamera(device) {
   await v.play().catch(() => {});
   for (let i = 0; i < 50 && !v.videoWidth; i++) await new Promise(r => setTimeout(r, 100));
   if (!v.videoWidth) throw new Error('Die Kamera liefert kein Bild.');
-  size1();
+  size1(); cam.locked = cam.ready = false;
   const t = cam.stream.getVideoTracks()[0], caps = t.getCapabilities?.() || {}, set = t.getSettings?.() || {};
   cam.device = set.deviceId || want || null; cam.light = false; cam.torch = !!caps.torch;
   cam.zoom = caps.zoom?.max > caps.zoom?.min ? { min: caps.zoom.min, max: Math.min(caps.zoom.max, 8) } : null; cam.hw = set.zoom || 1;
@@ -39,6 +40,35 @@ async function applySaved() {
   const c = saved(); if (!c || (c.device && c.device !== cam.device)) return;
   if (cam.zoom && c.hw && c.hw !== cam.hw) await hwZoom(c.hw);
   if (cam.torch && !!c.light !== cam.light) await setLight(!!c.light);
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const rear = () => cam.lenses.filter(d => !/front|vorder|user|selfie|facetime|frontal|innen/i.test(d.label));
+/** Probiert die Rückkameras durch und nimmt die, in der die Scheibe am größten und deutlichsten ist. */
+export async function bestLens(step) {
+  const L = rear().slice(0, 4), first = cam.device; if (L.length < 2 || !first) return;
+  const rate = async () => {
+    await sleep(500); size1(); let best = 0;
+    for (let k = 0; k < 2; k++) {
+      const r = await detect(cam.video, { x: 0, y: 0, w: cam.W, h: cam.Ht }, true).catch(() => null); if (!r?.ok) continue;
+      const P = [0, 90, 180, 270].map(a => project(r.H, 200 * Math.sin(a * Math.PI / 180), 200 * Math.cos(a * Math.PI / 180))), whole = P.every(p => p.x > 0 && p.y > 0 && p.x < cam.W && p.y < cam.Ht);
+      best = Math.max(best, Math.min(P[1].x - P[3].x, P[2].y - P[0].y) * r.score * (whole ? 1 : .3)); break;
+    }
+    return best;
+  };
+  let top = { id: first, v: await rate() * 1.15 }, k = 1; // Wechsel nur, wenn es sich lohnt
+  for (const d of L) if (d.deviceId !== first) { if (step(++k, L.length) === false) break; try { await openCamera(d.deviceId); const v = cam.device === d.deviceId ? await rate() : 0; if (v > top.v) top = { id: d.deviceId, v }; } catch { /* Linse nicht nutzbar */ } }
+  if (cam.device !== top.id || !cam.stream) await openCamera(top.id);
+}
+function sharpness() { const x = canvas('sh', 240, Math.round(240 * cam.Ht / cam.W)); x.drawImage(cam.video, 0, 0, x.canvas.width, x.canvas.height); const D = x.getImageData(0, 0, x.canvas.width, x.canvas.height).data; let e = 0; for (let i = 4; i < D.length; i += 4) e += (D[i + 1] - D[i - 3]) ** 2; return e; }
+/** Hält die Schärfe fest, damit der Autofokus nicht bei jeder Erschütterung pumpt. Wird es unscharf, wieder automatisch. */
+export async function lockFocus(on = true) {
+  const t = cam.stream?.getVideoTracks()[0], caps = t?.getCapabilities?.(); if (!caps?.focusMode?.includes('manual')) return;
+  try {
+    if (!on) { if (cam.locked) await constrain({ focusMode: 'continuous' }); cam.locked = false; return; }
+    const dist = t.getSettings().focusDistance; if (!(dist > 0) || cam.locked) return;
+    const was = sharpness(); await constrain({ focusMode: 'manual', focusDistance: dist }); cam.locked = true;
+    await sleep(700); if (cam.stream?.getVideoTracks()[0] === t && sharpness() < was * .7) { await constrain({ focusMode: 'continuous' }); cam.locked = false; }
+  } catch { cam.locked = false; }
 }
 let zJob = null, zNext = null;
 /** Zoom der Kamera selbst (echte Vergrößerung, wo das Gerät es anbietet). */
@@ -57,14 +87,14 @@ function canvas(k, w, h) { const c = cv[k] ||= document.createElement('canvas');
 export function still() { const c = document.createElement('canvas'); c.width = cam.W; c.height = cam.Ht; c.getContext('2d').drawImage(cam.video, 0, 0); return c; }
 
 /** Ausschnitt um die Scheibe samt Pfeilen. */
-export function crop(H = cam.H) {
+export function crop(H = cam.H, rad = 265) {
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
-  for (let a = 0; a < 360; a += 10) { const p = project(H, 265 * Math.sin(a * Math.PI / 180), 265 * Math.cos(a * Math.PI / 180)); x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
+  for (let a = 0; a < 360; a += 10) { const p = project(H, rad * Math.sin(a * Math.PI / 180), rad * Math.cos(a * Math.PI / 180)); x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); y0 = Math.min(y0, p.y); y1 = Math.max(y1, p.y); }
   x0 = Math.max(0, Math.floor(x0)); y0 = Math.max(0, Math.floor(y0)); x1 = Math.min(cam.W, Math.ceil(x1)); y1 = Math.min(cam.Ht, Math.ceil(y1));
   return { x: x0, y: y0, w: Math.max(40, x1 - x0), h: Math.max(40, y1 - y0) };
 }
 const pp = () => ({ x: cam.W / 2, y: cam.Ht / 2 }), focal = () => Math.max(cam.W, cam.Ht) * .85 * Math.max(.5, cam.hw || 1);
-export const angleOk = H => obliqueness(H, pp(), focal()) > .38;
+export const angleOk = H => obliqueness(H, pp(), focal()) > .25;
 
 let worker, seq = 0; const waiting = new Map();
 function ask(img, quick, seed) {
@@ -87,28 +117,53 @@ export async function detect(src, view, quick = false, seed = null) {
   const s = Math.min(1, (quick ? 480 : 1920) / Math.max(w, h)), W = Math.round(w * s), H = Math.round(h * s), c = canvas(quick ? 'dq' : 'df', W, H);
   c.imageSmoothingQuality = 'high'; c.drawImage(src, x, y, w, h, 0, 0, W, H);
   const img = c.getImageData(0, 0, W, H);
-  let r = seed && await ask(img, quick, rescale(seed, s, x - .5 + .5 / s, y - .5 + .5 / s));
+  const local = H => rescale(H, s, x - .5 + .5 / s, y - .5 + .5 / s);
+  if (!seed && !quick) seed = (await detect(src, view, true))?.H; // erst grob, dann genau
+  let r = seed && await ask(img, quick, local(seed));
   if (!r?.ok) r = await ask(img, quick, null);
   if (!r) return null;
   return { ...r, H: rescale(r.H, 1 / s, -(x - .5 + .5 / s) * s, -(y - .5 + .5 / s) * s).map((v, _, a) => v / a[8]) };
 }
-export function setCalibration(H) { cam.H = H; ls.set('cal', { H, W: cam.W, Ht: cam.Ht, t: Date.now(), device: cam.device, hw: cam.zoom ? cam.hw : null, light: cam.light }); }
-export function useSaved() { const c = saved(); if (c && c.W === cam.W && c.Ht === cam.Ht && (!c.device || c.device === cam.device) && (!c.hw || (cam.zoom && Math.abs(c.hw - cam.hw) < .01))) { cam.H = c.H; return true; } return false; }
+/** H gehört zu genau diesem Standbild. */
+export function setCalibration(H, img) { cam.H = H; cam.anchor = img; cam.ready = true; ls.set('cal', { H, W: cam.W, Ht: cam.Ht, t: Date.now(), device: cam.device, hw: cam.zoom ? cam.hw : null, light: cam.light }); }
+/** Sucht die Scheibe ausgehend von der letzten Einrichtung. Das Handy darf inzwischen anders stehen. */
+export async function locate() {
+  const c = saved(); if (!c) return false;
+  for (let k = 0; k < 2; k++) {
+    if (k) await sleep(400); size1(); const img = still(), v = { x: 0, y: 0, w: cam.W, h: cam.Ht };
+    const r = await detect(img, v, false, c.W === cam.W && c.Ht === cam.Ht ? c.H : null).catch(() => null);
+    if (r?.ok) { setCalibration(r.H, img); return true; }
+  }
+  return false;
+}
+/** Aktuelle Lage der Scheibe im Kamerabild, Verrutschen eingerechnet. */
+export const liveH = () => cam.where?.() || cam.H;
 
 export function startWatch(on) {
-  stopWatch(); const c = crop();
-  const grab = size => {
-    if (!cam.video.videoWidth || cam.video.paused) { cam.video.play().catch(() => {}); return null; }
-    const s = Math.min(1, size / Math.max(c.w, c.h)), w = Math.round(c.w * s), h = Math.round(c.h * s), x = canvas('g' + size, w, h);
-    x.imageSmoothingQuality = 'high'; x.drawImage(cam.video, c.x, c.y, c.w, c.h, 0, 0, w, h); return x.getImageData(0, 0, w, h);
+  stopWatch(); const c0 = crop(cam.H, 300), c = { ...c0 };
+  const grab = (size, src) => {
+    if (!src && (!cam.video.videoWidth || cam.video.paused)) { cam.video.play().catch(() => {}); return null; }
+    const q = src ? c0 : c, s = Math.min(1, size / Math.max(c.w, c.h)), w = Math.round(c.w * s), h = Math.round(c.h * s), x = canvas('g' + size, w, h);
+    x.imageSmoothingQuality = 'high'; x.fillRect(0, 0, w, h); x.drawImage(src || cam.video, q.x, q.y, c.w, c.h, 0, 0, w, h); return x.getImageData(0, 0, w, h);
   };
   const geoFor = img => {
-    const s = img.width / c.w, ox = c.x - .5 + .5 / s, oy = c.y - .5 + .5 / s, p = pp();
+    const s = img.width / c0.w, ox = c0.x - .5 + .5 / s, oy = c0.y - .5 + .5 / s, p = pp();
     return { H: rescale(cam.H, s, ox, oy), pp: { x: (p.x - ox) * s, y: (p.y - oy) * s }, focal: focal() * s };
   };
-  cam.watcher = new Watcher({ grab, geoFor, on });
-  const loop = () => { cam.timer = setTimeout(loop, 110); if (document.hidden) return; if (size1()) { stopWatch(); on('turned'); return; } try { cam.watcher.tick(performance.now()); } catch (e) { console.error(e); } };
-  loop();
+  const N = q => [1 / c.w, 0, (.5 - q.x) / c.w, 0, 1 / c.w, (.5 - q.y) / c.w, 0, 0, 1], unit = m => m.map(v => v / m[8]);
+  let busy = false;
+  const w = cam.watcher = new Watcher({ grab, geoFor, anchor: cam.anchor && grab(900, cam.anchor), on: (e, d) => {
+    if (e !== 'lost') return on(e, d);
+    if (busy) return; busy = true; // Handy stark verrutscht: Scheibe neu suchen, das Spiel läuft weiter
+    const img = still(); detect(img, { x: 0, y: 0, w: cam.W, h: cam.Ht }).catch(() => null).then(r => {
+      busy = false; if (!r?.ok || cam.watcher !== w) return;
+      const q = crop(r.H, 300); c.x = Math.round(q.x + (q.w - c.w) / 2); c.y = Math.round(q.y + (q.h - c.h) / 2);
+      w.relocate(unit(mul(mul(N(c), r.H), invert(mul(N(c0), cam.H)))));
+    });
+  } });
+  cam.where = () => w.motion && unit(mul(mul(invert(N(c)), w.motion), mul(N(c0), cam.H)));
+  const loop = () => { cam.timer = setTimeout(loop, 110); if (document.hidden) return; if (size1()) { stopWatch(); on('turned'); return; } try { w.tick(performance.now()); on('track'); } catch (e) { console.error(e); } };
+  loop(); lockFocus();
 }
-export function stopWatch() { clearTimeout(cam.timer); cam.watcher = null; }
+export function stopWatch() { clearTimeout(cam.timer); cam.watcher = cam.where = null; }
 export { project, invert };

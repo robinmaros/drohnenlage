@@ -18,4 +18,8 @@ node tools/dart-test/zoom.cjs                                                   
 
 ## Kamera einrichten
 
-Vollbild mit laufender Schnellsuche (`detectBoard(img, true)`). Der Zoom nutzt zuerst den Zoom der Kamera (`MediaStreamTrack`-Fähigkeit `zoom`), darüber hinaus und auf Geräten ohne diese Fähigkeit den Bildausschnitt. Objektiv, Kamerazoom und Licht werden mit der Eichung gespeichert und beim nächsten Spiel wiederhergestellt.
+Die App vergleicht einmal alle Rückkameras (`bestLens`), stellt den Kamerazoom ein und misst die Scheibe laufend aus; ein Tipp auf „Los geht's“ genügt. Beim nächsten Spiel sucht `locate` die Scheibe selbst. „Von Hand“ öffnet die vier Eichpunkte.
+
+## Wackeln und Verrutschen
+
+`track.js` rechnet jedes Bild auf das Standbild der Einrichtung zurück (Lucas-Kanade, Homographie). Erst danach wird verglichen. Bei großen Sprüngen meldet der `Watcher` `lost`, die Scheibe wird neu gesucht und das Spiel läuft weiter. Der Autofokus wird festgehalten, wo das Gerät es zulässt. `node tools/dart-test/shake.mjs` misst die Genauigkeit.

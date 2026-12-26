@@ -21,3 +21,12 @@ for (const [name, pos] of [['links', [-430, -160, 760]], ['unten', [80, -560, 70
   console.log(name, log.join(' '), 'Rest', w.count);
   assert.equal(log.filter(e => e === 'cleared').length, 1); assert.equal(log.filter(e => /\d/.test(e)).length, 3);
 });
+
+test('Kamera wackelt und verrutscht: keine erfundenen Pfeile', () => {
+  const cams = [...Array(8)].map((_, i) => camera([-430 + i * 6, -160 + (i % 3) * 5, 760], [(i % 2) * 3 + i * 2, (i % 3) * 2, 0], 800 * (1 + (i % 2) * .002), W, H, .02 + (i % 3) * .001)), log = []; let cur, t = 0;
+  const w = new Watcher({ grab: s => scaled(cur, s), geoFor: i => ({ H: rescale(cams[0].H, i.width / W, 0, 0), pp: { x: i.width / 2, y: i.height / 2 }, focal: i.width * .85 }), on: (e, d) => log.push(d ? label(d) : e) });
+  const D = [[20, 3], [19, 1]].map(([n, m], i) => ({ ...centerOf(n, m), ay: -.1, spin: i })), show = (list, at) => { const f = at.map(c => scene(cams[c], list, { seed: c + 40 })); for (let k = 0; k < 14; k++) { cur = f[k < 6 ? k % f.length : f.length - 1]; w.tick(t += 110); } };
+  show([], [0, 1, 2]); show([], [3, 2, 3]); show(D.slice(0, 1), [3, 4, 5]); show(D, [5, 4, 6]); show(D, [7, 6, 7]);
+  assert.deepEqual(log.filter(e => /\d/.test(e)), ['T20', '19']); assert.ok(!log.includes('cleared'));
+  show([], [6, 7, 6]); assert.ok(log.includes('cleared'));
+});

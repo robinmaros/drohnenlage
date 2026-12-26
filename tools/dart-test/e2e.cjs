@@ -28,9 +28,8 @@ const srv = http.createServer((q, r) => { const f = path.join(root, decodeURICom
   for (const k in F) await p.evaluate(([k, s]) => __put(k, s), [k, Buffer.from(F[k].data.buffer).toString('base64')]);
   await p.evaluate(() => __show('empty'));
   await p.click('.tile[data-mode=x01]'); await p.click('label:has(#camOn)'); await p.click('label:has(#learnOn)'); await tap('+ Neuer Spieler'); await p.fill('#npn', 'Mia'); await tap('Hinzufügen'); await shot('03-setup');
-  await tap('Spiel starten'); await p.waitForSelector('[data-do=shoot]:enabled'); await p.waitForFunction(() => /good|mid/.test(document.querySelector('#adv').className), null, { timeout: 15000 }); await shot('04a-live'); console.log('Live:', await text('#adv'), await text('#zv'));
-  await p.click('[data-z="1"]'); const z1 = await text('#zv'); await p.click('#fitb'); await wait(300); assert.notEqual(await text('#zv'), z1); await p.waitForFunction(() => document.querySelector('#adv').className === 'good', null, { timeout: 15000 }); await shot('04b-eingepasst'); await p.click('.shutter'); await p.waitForSelector('[data-do=calOk]', { timeout: 40000 });
-  assert.match(await text('#adv'), /Sitzen die grünen/); await shot('04-eichung'); 
+  await tap('Spiel starten'); await p.waitForSelector('#calgo:enabled', { timeout: 20000 }); await shot('04a-live'); console.log('Live:', await text('#adv'), await text('#zv'));
+  await p.click('[data-z="1"]'); assert.notEqual(await text('#zv'), '1×'); await p.click('[data-z="-1"]'); await p.waitForSelector('#calgo:enabled', { timeout: 15000 }); await p.click('[data-do=shoot]'); await p.waitForSelector('[data-do=calOk]'); await shot('04-eichung');
   // Punkt verschieben, Lupe, Pfeiltasten
   const hd = await (await p.$('[data-hd="1"] circle:not(.hit)')).boundingBox(), pos = () => p.getAttribute('[data-hd="1"]', 'transform'), p0 = await pos();
   await p.mouse.move(hd.x + 10, hd.y + 10); await p.mouse.down(); await p.mouse.move(hd.x + 40, hd.y + 10); assert.ok(await p.isVisible('#loupe')); await shot('04c-lupe'); await p.mouse.move(hd.x + 10, hd.y + 10); await p.mouse.up(); await p.click('[data-nudge=r]'); assert.notEqual(await pos(), p0); await p.click('[data-nudge=l]'); assert.equal((await pos()).split('.')[0], p0.split('.')[0]);
