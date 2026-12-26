@@ -162,7 +162,8 @@ function onCam(ev, d) {
   if (ev === 'dart') {
     if (isBot() || S.done) return;
     if (S.over) { toast('Mehr als drei Pfeile? Zieh sie erst heraus.'); return; }
-    throwDart([d.n, d.m, Math.round(d.x * 10) / 10, Math.round(d.y * 10) / 10]);
+    const x = Math.round(d.x * 10) / 10, y = Math.round(d.y * 10) / 10; doubt = d.alt && { x, y, f: d.alt };
+    throwDart([d.n, d.m, x, y]);
   } else if (ev === 'cleared') { if (!isBot() && !S.done && S.darts.length) next(); }
   else { camMsg = CAMTEXT[ev] || ''; if (ev === 'still' && !C.cam.watcher?.count) camMsg = S.darts.length ? 'Bereit' : 'Bereit, wirf los'; paintCam(); }
 }
@@ -255,8 +256,8 @@ function paint() {
   else if (G.mode === 'x01') hint = 'Erst ein Doppel zum Einstieg'; else if (aim) hint = `Ziel <kbd>${label(aim)}</kbd>`;
   $('#turn').innerHTML = `<div class="slots">${[0, 1, 2].map(i => { const d = S.darts[i], close = d && d.x != null && !pl.bot && G.cam && wireDistance(d.x, d.y) < 2.2; return `<button data-slot="${i}" ${d && !S.done && pl.bot == null ? '' : 'disabled'} class="${d ? 'hit m' + d.m : ''} ${slot === i ? 'edit' : ''} ${close ? 'close' : ''} ${i === S.darts.length - 1 ? 'new' : ''}" aria-label="Pfeil ${i + 1}${d ? ': ' + label(d) + ', antippen zum Ändern' : ''}">${d ? label(d) : '·'}${close ? '<small>knapp</small>' : ''}</button>`; }).join('')}<b class="sum">${total}${M.unit ? `<small>${M.unit}</small>` : ''}</b></div>
     <p class="aim">${slot >= 0 ? `Pfeil ${slot + 1} neu eingeben` : hint}</p>${G.learn && !S.darts.length && S.last && G.players[S.last.p].bot == null ? `<p class="tip">${esc(liveTip(G, S))}</p>` : ''}`;
-  const lastD = S.darts.at(-1), alt = G.cam && slot < 0 && !S.done && pl.bot == null && lastD?.x != null && wireDistance(lastD.x, lastD.y) < 2.2 && neighbour(lastD);
-  if (alt) $('.aim').insertAdjacentHTML('beforebegin', `<button class="sec alt" data-alt="${alt.n},${alt.m}">Knapp: war es ${label(alt)}?</button>`);
+  const lastD = S.darts.at(-1), alt = G.cam && slot < 0 && !S.done && pl.bot == null && lastD?.x != null && (wireDistance(lastD.x, lastD.y) < 2.2 ? neighbour(lastD) : doubt?.x === lastD.x && doubt.y === lastD.y && label(doubt.f) !== label(lastD) && doubt.f);
+  if (alt) $('.aim').insertAdjacentHTML('beforebegin', `<button class="sec alt" data-alt="${alt.n},${alt.m}">Oder war es ${label(alt)}?</button>`);
   // Eingabe
   $$('[data-input]').forEach(b => b.setAttribute('aria-pressed', b.dataset.input === input));
   $('#pcam').hidden = input !== 'cam'; const pin = $('#pin'); pin.hidden = input === 'cam';
@@ -268,7 +269,7 @@ function paint() {
   $('[data-do=undo]').disabled = !G.events.length || !!S.done;
   paintCam();
 }
-let seenAt = '';
+let seenAt = '', doubt = null; // doubt: zweite Deutung des letzten Pfeils
 function paintCam(track) {
   if (track) { const H = C.liveH(); if (!H) return; const p = project(H, 0, 100), q = project(H, 100, 0), k = [p.x, p.y, q.x, q.y].map(v => Math.round(v * 2)).join(); if (k === seenAt) return; seenAt = k; }
   const m = $('#cammsg'); if (!m) return; m.textContent = camMsg || 'Bereit';

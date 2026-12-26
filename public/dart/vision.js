@@ -348,22 +348,27 @@ function fitDart(px, D, w, h, geo, thr, noise) {
     const q = [Q[i] % w - back * (v0.x + X.x * a + Y.x * e), (Q[i] / w | 0) - back * (v0.y + X.y * a + Y.y * e), a, e]; top.push({ q, f: rate(q) });
   }
   top.sort((a, b) => b.f - a.f);
-  let best = null;
-  for (const t of top.filter((t, i) => i < 1 || (i < 40 && Math.hypot(t.q[0] - top[0].q[0], t.q[1] - top[0].q[1]) > 8 * mm)).slice(0, 3)) {
+  let best = null; const all = [];
+  const start = []; // die besten Ansätze an deutlich verschiedenen Stellen
+  for (const t of top) { if (start.length >= 5 || t.f < top[0].f - .7) break; if (!start.some(q => Math.hypot(t.q[0] - q.q[0], t.q[1] - q.q[1]) < 9 * mm)) start.push(t); }
+  for (const t of start) {
     const m = nelderMead(z => -rate([z[0] * mm, z[1] * mm, z[2] / 20, z[3] / 20]), [t.q[0] / mm, t.q[1] / mm, t.q[2] * 20, t.q[3] * 20], 2.5, 70), z = m.x;
-    if (!best || -m.f > best.f) best = { f: -m.f, x: z[0] * mm, y: z[1] * mm, a: z[2] / 20, e: z[3] / 20 };
+    all.push({ f: -m.f, x: z[0] * mm, y: z[1] * mm, a: z[2] / 20, e: z[3] / 20 }); if (!best || -m.f > best.f) best = all.at(-1);
   }
   const vx = v0.x + X.x * best.a + Y.x * best.e, vy = v0.y + X.y * best.a + Y.y * best.e, len = Math.hypot(vx, vy);
-  return { f: best.f, x: best.x, y: best.y, dx: vx / len, dy: vy / len, k: len / 100 };
+  // Zweitbeste Deutung an anderer Stelle, falls sie fast genauso gut passt
+  const rival = all.filter(q => q.f > best.f - .25 && Math.hypot(q.x - best.x, q.y - best.y) > 10 * mm).sort((a, b) => b.f - a.f)[0];
+  return { rival, f: best.f, x: best.x, y: best.y, dx: vx / len, dy: vy / len, k: len / 100 };
 }
 /** Sucht in einer Pixelgruppe die Pfeilspitze. */
-function locateTip(px, D, w, h, geo, noise, thr) {
+function locateTip(px, D, w, h, geo, noise, thr, others = []) {
   const { Hi, dir, mm } = geo;
   let L = axis(px, w, D);
   if (L.ratio < 2.6) { // breites Flight dominiert: erwartete Pfeilrichtung als Startachse
     const c = project(Hi, L.x, L.y), v = dir(c.x, c.y), n = Math.hypot(v.x, v.y);
     if (n > 40 * mm) { L.dx = v.x / n; L.dy = v.y / n; }
   }
+  const c0 = { x: L.x, y: L.y };
   let [t0, t1] = span(px, w, L);
   const width = (lo, hi) => { let m = 0, n = 0; for (const i of px) { const t = along(i, w, L); if (t >= lo && t <= hi) { m += Math.abs(across(i, w, L)); n++; } } return n ? m / n : 0; };
   const len = t1 - t0, wa = width(t0, t0 + len * .3), wb = width(t1 - len * .3, t1);
@@ -371,7 +376,10 @@ function locateTip(px, D, w, h, geo, noise, thr) {
   const s1 = (v.x * L.dx + v.y * L.dy) / 100 / mm;               // zeigt die Pfeilrichtung nach +Achse?
   const s2 = (wb - wa) / Math.max(1, wa + wb);                    // Flight (breit) am +Ende?
   if (s1 * 1.6 + s2 < 0) { L.dx = -L.dx; L.dy = -L.dy; [t0, t1] = [-t1, -t0]; }
-  const M = fitDart(px, D, w, h, geo, thr, noise);
+  let M = fitDart(px, D, w, h, geo, thr, noise);
+  // Barrel und Flight können als getrennte Flecken erscheinen: Modell auch an alle Teile in Reichweite anpassen
+  const near1 = others.filter(q => q !== px && q.length > 12 * mm * mm && Math.hypot(q.reduce((s, i) => s + i % w, 0) / q.length - c0.x, q.reduce((s, i) => s + (i / w | 0), 0) / q.length - c0.y) < Math.max(90 * mm, vl * 1.3));
+  if (near1.length) { const all = px.concat(...near1), N = fitDart(all, D, w, h, geo, thr, noise); if (N.f > M.f - .3) { M = N; px = all; } }
   if (M.f > FIT) { // Modell sitzt: Achse, Richtung und vorderer Teil stehen damit fest
     const all = px, front = 85 * M.k;
     L = { x: M.x, y: M.y, dx: M.dx, dy: M.dy, ratio: 9 };
@@ -407,7 +415,7 @@ function locateTip(px, D, w, h, geo, noise, thr) {
   }
   tip += 1.7; // Glättung verbreitert die Maske
   const p = { x: L.x + tip * L.dx, y: L.y + tip * L.dy };
-  return { p, fit: M.f, len: M.f > FIT ? 120 * M.k : t1 - tip, ratio: M.f > FIT ? 9 : L.ratio, dir: { x: L.dx, y: L.dy }, vl };
+  return { p, rival: M.f > FIT ? M.rival : null, fit: M.f, len: M.f > FIT ? 120 * M.k : t1 - tip, ratio: M.f > FIT ? 9 : L.ratio, dir: { x: L.dx, y: L.dy }, vl };
 }
 
 /**
@@ -462,11 +470,12 @@ export function findDarts(before, after, geo, mask, empty) {
     let core = 0; for (const i of px) if (T[i] > thr) core++;
     if (core < Math.max(px.length * .3, 45 * mm * mm)) continue; // nur verrutschte Kanten
     if (!isNew(px)) continue;
-    const t = locateTip(px, D, w, h, G, noise, thr);
+    const t = locateTip(px, D, w, h, G, noise, thr, groups);
     if (t.len < Math.min(22 * mm, Math.max(6 * mm, t.vl * .4)) || (t.vl > 50 * mm && t.ratio < 1.5)) continue;
     const q = { x: t.p.x, y: t.p.y }, b = project(Hi, q.x, q.y);
     if (Math.hypot(b.x, b.y) > 260) continue;
-    darts.push({ x: b.x, y: b.y, ...fieldAt(b.x, b.y), wire: wireDistance(b.x, b.y), px: { x: q.x + shift.dx, y: q.y + shift.dy }, size: px.length, dir: t.dir, fit: t.fit });
+    if (darts.some(d => Math.hypot(d.x - b.x, d.y - b.y) < 5)) continue; // Barrel und Flight desselben Pfeils
+    darts.push({ x: b.x, y: b.y, ...fieldAt(b.x, b.y), wire: wireDistance(b.x, b.y), px: { x: q.x + shift.dx, y: q.y + shift.dy }, size: px.length, dir: t.dir, fit: t.fit, alt: t.rival ? (g => fieldAt(g.x, g.y))(project(Hi, t.rival.x, t.rival.y)) : null });
   }
   darts.sort((a, b) => b.size - a.size);
   return { darts: darts.filter((d, i) => (i === 0 || d.size > darts[0].size * .3) && !darts.some(q => q !== d && q.fit > d.fit - .3 && onBody(d, q, mm))).slice(0, 3), area, noise, shift, gain, mm };
@@ -524,7 +533,7 @@ export class Watcher {
     return this['m' + key];
   }
   /** Gehört der Fund zum Flight oder Schaft eines gerade erkannten Pfeils? */
-  part(d, now, mm) { return this.last?.some(q => now - q.t < 1500 && onBody(d, q, mm)); }
+  part(d, now, mm) { return this.last?.some(q => now - q.t < 1500 && (onBody(d, q, mm) || Math.hypot(d.x - q.x, d.y - q.y) < 3)); }
   tick(now) {
     const raw = this.grab(this.small); if (!raw) return;
     if (!this.tracker) this.follow(this.grab(this.full));
@@ -538,7 +547,7 @@ export class Watcher {
     const m = this.masks(s, 'S');
     if (!this.prev) { this.prev = s; this.lastMove = now; return; }
     const move = changed(this.prev, s, m, 34); this.prev = s;
-    if (move > .004) { this.lastMove = now; this.set('moving'); return; }
+    if (move > .004) { this.lastMove = now; this.votes = null; this.set('moving'); return; }
     if (now - this.lastMove < 350) return;
     if (!this.ref) {
       const f = this.big(s, m, now); if (!f) return;
@@ -547,14 +556,14 @@ export class Watcher {
     const diff = changed(this.ref.s, s, m);
     const spot = blob(this.ref.s, s, m), min = 1e-4 * s.width * s.height;
     // Scheibe wieder leer? Bei jedem ruhigen Bild prüfen, auch wenn die Pfeile einzeln gezogen wurden
-    if (this.count && blob(this.empty.s, s, m) < min * 2) {
+    if (this.count && blob(this.empty.s, s, m) < Math.max(min * 2, Math.min(min * 6, blob(this.empty.s, this.ref.s, m) * .15))) {
       if (!this.gone) { this.gone = 1; return; }
       const cur = { s, f: this.big(s, m, now) }; if (!cur.f) return;
-      this.gone = this.count = this.tries = this.seen = 0; this.last = null; this.blockedSince = 0; this.ref = this.empty = cur; this.refAt = now; this.set('still'); this.on('cleared'); return;
+      this.gone = this.count = this.tries = this.seen = 0; this.votes = null; this.last = null; this.blockedSince = 0; this.ref = this.empty = cur; this.refAt = now; this.set('still'); this.on('cleared'); return;
     }
     this.gone = 0;
     if (spot < min) {
-      this.tries = this.seen = 0;
+      this.tries = this.seen = 0; this.votes = null;
       this.blockedSince = 0; this.set('still');
       if (now - this.refAt > 4000) { // langsamen Lichtwechsel mitnehmen
         const f = this.big(s, m, now); if (!f) return; const was = this.ref; this.ref = { s, f }; this.refAt = now;
@@ -575,11 +584,19 @@ export class Watcher {
     if (this.count && spot > min * 3 && blob(this.empty.s, s, m) < blob(this.empty.s, this.ref.s, m) * .85 && changed(this.empty.s, s, m) < changed(this.empty.s, this.ref.s, m) - diff * .45) {
       this.ref = cur; this.refAt = now; this.set('still'); return;
     }
-    const r = findDarts(this.ref.f, f, this.geoFor(f), this.masks(f, 'F'), this.count ? this.empty.f : null);
+    let r = findDarts(this.ref.f, f, this.geoFor(f), this.masks(f, 'F'), this.count ? this.empty.f : null);
     if (!r.darts.length && r.area > .06) { this.set('blocked'); return; } // Hand oder Kopf im Bild
     // Nichts Eindeutiges: gleich noch einmal hinsehen, statt den Pfeil in die Vorlage zu übernehmen
     if (!r.darts.length && (this.tries = (this.tries || 0) + 1) < 6) { this.lastMove = now; return; }
-    this.tries = 0; this.ref = cur; this.refAt = now;
+    // Mehrfach messen: Pfeile schwingen nach dem Einschlag, einzelne Bilder rauschen. Zwei übereinstimmende Bilder genügen, sonst entscheidet die Mehrheit.
+    if (r.darts.length) {
+      const L = this.votes ||= []; L.push(r); const gap = (a, b) => a.darts.length !== b.darts.length ? 99 : Math.max(...a.darts.map(d => Math.min(...b.darts.map(q => Math.hypot(d.x - q.x, d.y - q.y)))));
+      const same = L.slice(0, -1).find(q => gap(q, r) < 1.5);
+      if (!same && L.length < 5) return;
+      const pick = same ? r : L.map(a => ({ a, s: L.reduce((t, b) => t + Math.min(30, gap(a, b)), 0) })).sort((x, y) => x.s - y.s)[0].a, peers = L.filter(q => gap(pick, q) < 1.5 && gap(q, pick) < 1.5);
+      r = { ...pick, darts: pick.darts.map(d => { const m = peers.map(q => q.darts.reduce((x, y) => Math.hypot(y.x - d.x, y.y - d.y) < Math.hypot(x.x - d.x, x.y - d.y) ? y : x)), x = m.reduce((t, q) => t + q.x, 0) / m.length, y = m.reduce((t, q) => t + q.y, 0) / m.length; return { ...d, x, y, ...fieldAt(x, y), wire: wireDistance(x, y) }; }) };
+    }
+    this.votes = null; this.tries = 0; this.ref = cur; this.refAt = now;
     for (const d of r.darts) {
       if (this.part(d, now, r.mm)) continue;
       this.last = [...(this.last || []).filter(q => now - q.t < 1500), { ...d, t: now }]; this.count++; this.on('dart', d);
