@@ -1,6 +1,6 @@
 // Kamera: Videostrom, Ausschnitte für die Erkennung und Eichung.
 import { mul } from './track.js';
-import { project, rescale, Watcher, obliqueness, invert } from './vision.js';
+import { project, rescale, Watcher, obliqueness, invert, measureBoard } from './vision.js';
 import { ls } from './store.js';
 
 export const cam = { stream: null, video: null, H: null, W: 0, Ht: 0, watcher: null, timer: 0, device: null, zoom: null, hw: 1, torch: null, light: false, lenses: [] };
@@ -11,7 +11,7 @@ export async function openCamera(device) {
   const c = saved();
   if (cam.stream?.active && !device && (!c?.device || c.device === cam.device)) { await applySaved(); return; }
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('Dieser Browser gibt die Kamera nicht frei. Öffne die Seite in Safari oder Chrome über https.');
-  const want = device || c?.device, size = { width: { ideal: 1920 }, height: { ideal: 1080 }, frameRate: { ideal: 30 } };
+  const want = device || c?.device, size = { width: { ideal: 2560 }, height: { ideal: 1440 }, frameRate: { ideal: 30 } };
   stopTracks();
   try {
     const get = v => navigator.mediaDevices.getUserMedia({ audio: false, video: { ...size, ...v } });
@@ -125,7 +125,7 @@ export async function detect(src, view, quick = false, seed = null) {
   return { ...r, H: rescale(r.H, 1 / s, -(x - .5 + .5 / s) * s, -(y - .5 + .5 / s) * s).map((v, _, a) => v / a[8]) };
 }
 /** H gehört zu genau diesem Standbild. */
-export function setCalibration(H, img) { cam.H = H; cam.anchor = img; cam.ready = true; ls.set('cal', { H, W: cam.W, Ht: cam.Ht, t: Date.now(), device: cam.device, hw: cam.zoom ? cam.hw : null, light: cam.light }); }
+export function setCalibration(H, img) { cam.H = H; cam.anchor = img; try { cam.map = measureBoard(img.getContext('2d').getImageData(0, 0, img.width, img.height), H); } catch { cam.map = null; } cam.ready = true; ls.set('cal', { H, W: cam.W, Ht: cam.Ht, t: Date.now(), device: cam.device, hw: cam.zoom ? cam.hw : null, light: cam.light }); }
 /** Sucht die Scheibe ausgehend von der letzten Einrichtung. Das Handy darf inzwischen anders stehen. */
 export async function locate() {
   const c = saved(); if (!c) return false;
@@ -141,18 +141,39 @@ export const liveH = () => cam.where?.() || cam.H;
 
 export function startWatch(on) {
   stopWatch(); const c0 = crop(cam.H, 300), c = { ...c0 };
-  const grab = (size, src) => {
-    if (!src && (!cam.video.videoWidth || cam.video.paused)) { cam.video.play().catch(() => {}); return null; }
+  const grab = (size, src, shot) => {
+    if (!src && !shot && (!cam.video.videoWidth || cam.video.paused)) { cam.video.play().catch(() => {}); return null; }
     const q = src ? c0 : c, s = Math.min(1, size / Math.max(c.w, c.h)), w = Math.round(c.w * s), h = Math.round(c.h * s), x = canvas('g' + size, w, h);
-    x.imageSmoothingQuality = 'high'; x.clearRect(0, 0, w, h); x.drawImage(src || cam.video, q.x, q.y, c.w, c.h, 0, 0, w, h); return x.getImageData(0, 0, w, h);
+    x.imageSmoothingQuality = 'high'; x.clearRect(0, 0, w, h); if (shot) x.drawImage(shot, 0, 0, w, h); else x.drawImage(src || cam.video, q.x, q.y, c.w, c.h, 0, 0, w, h); return x.getImageData(0, 0, w, h);
+  };
+  // Fotos in voller Auflösung; Leinwände, die niemand mehr braucht, werden wiederverwendet
+  const pool = [];
+  const take = w => {
+    if (!cam.video.videoWidth || cam.video.paused) return null;
+    const used = new Set([w.ref, w.empty].map(q => q?.f.shot?.cv).concat((w.votes || []).map(q => q.shot?.cv)));
+    let cv = pool.find(q => !used.has(q)); if (!cv) { cv = document.createElement('canvas'); cv.width = c.w; cv.height = c.h; pool.push(cv); }
+    const x = cv.getContext('2d'); x.clearRect(0, 0, c.w, c.h); x.drawImage(cam.video, c.x, c.y, c.w, c.h, 0, 0, c.w, c.h); return cv;
+  };
+  const patch = (shots, u, v, half, n) => {
+    const sum = new Float32Array(n * n * 4);
+    for (const { cv, M } of shots) {
+      const P = (a, b) => { const z = M[6] * a + M[7] * b + M[8]; return { x: (M[0] * a + M[1] * b + M[2]) / z * c.w - .5, y: (M[3] * a + M[4] * b + M[5]) / z * c.w - .5 }; };
+      const k = [[-1, -1], [1, -1], [-1, 1], [1, 1]].map(([a, b]) => P(u + a * half, v + b * half)), x0 = Math.floor(Math.min(...k.map(q => q.x))) - 1, y0 = Math.floor(Math.min(...k.map(q => q.y))) - 1, w = Math.ceil(Math.max(...k.map(q => q.x))) + 2 - x0, h = Math.ceil(Math.max(...k.map(q => q.y))) + 2 - y0;
+      const D = cv.getContext('2d').getImageData(x0, y0, w, h).data;
+      for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+        const p = P(u + (x / (n - 1) * 2 - 1) * half, v + (y / (n - 1) * 2 - 1) * half), X = Math.min(w - 1.01, Math.max(0, p.x - x0)), Y = Math.min(h - 1.01, Math.max(0, p.y - y0)), a = X | 0, b = Y | 0, f = X - a, g = Y - b, i = (b * w + a) * 4, o = (y * n + x) * 4;
+        for (let q = 0; q < 4; q++) sum[o + q] += (D[i + q] * (1 - f) + D[i + 4 + q] * f) * (1 - g) + (D[i + w * 4 + q] * (1 - f) + D[i + w * 4 + 4 + q] * f) * g;
+      }
+    }
+    return { data: new Uint8ClampedArray(sum.map(q => q / shots.length)), width: n, height: n };
   };
   const geoFor = img => {
     const s = img.width / c0.w, ox = c0.x - .5 + .5 / s, oy = c0.y - .5 + .5 / s, p = pp();
-    return { H: rescale(cam.H, s, ox, oy), pp: { x: (p.x - ox) * s, y: (p.y - oy) * s }, focal: focal() * s };
+    return { map: cam.map, H: rescale(cam.H, s, ox, oy), pp: { x: (p.x - ox) * s, y: (p.y - oy) * s }, focal: focal() * s };
   };
   const N = q => [1 / c.w, 0, (.5 - q.x) / c.w, 0, 1 / c.w, (.5 - q.y) / c.w, 0, 0, 1], unit = m => m.map(v => v / m[8]);
   let busy = false;
-  const w = cam.watcher = new Watcher({ grab, geoFor, anchor: cam.anchor && grab(900, cam.anchor), on: (e, d) => {
+  const w = cam.watcher = new Watcher({ grab, take, patch, geoFor, anchor: cam.anchor && grab(900, cam.anchor), on: (e, d) => {
     if (e !== 'lost') return on(e, d);
     if (busy) return; busy = true; // Handy stark verrutscht: Scheibe neu suchen, das Spiel läuft weiter
     const img = still(); detect(img, { x: 0, y: 0, w: cam.W, h: cam.Ht }).catch(() => null).then(r => {

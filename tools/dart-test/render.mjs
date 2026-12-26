@@ -13,6 +13,8 @@ export function camera(pos, look, f, W, H, roll = 0) {
   const M = [...row(x, W / 2), ...row(y, H / 2), z[0], z[1], -dot(pos, z)];
   return { P, H: M.map(v => v / M[8]), W, h: H };
 }
+/** Scheibe mit breiteren Ringen als die Norm: wide mm nach innen. Liefert die Lage auf der Normscheibe. */
+export function norm8(x, y, wide = 0) { const r = Math.hypot(x, y); if (!wide || r < 16) return { x, y }; const A = [15.9, 99 - wide, 107, 162 - wide, 170, 400], B = [15.9, 99, 107, 162, 170, 400]; let i = 1; while (r > A[i]) i++; const k = (B[i - 1] + (r - A[i - 1]) * (B[i] - B[i - 1]) / (A[i] - A[i - 1])) / r; return { x: x * k, y: y * k }; }
 function color(x, y) {
   const r = Math.hypot(x, y), f = fieldAt(x, y);
   if (r > 226) return [96, 88, 80];
@@ -29,14 +31,15 @@ export function scene(cam, darts, o = {}) {
   const { W, h } = cam, F = new Float32Array(W * h * 3), H = cam.H, r = rng(o.seed || 1);
   const [a, b, c, d, e, f, g, i, j] = H, A = e * j - f * i, B = f * g - d * j, C = d * i - e * g;
   const I = [A, c * i - b * j, b * f - c * e, B, a * j - c * g, c * d - a * f, C, b * g - a * i, a * e - b * d];
-  for (let y = 0; y < h; y++) for (let x = 0; x < W; x++) {
+  const known = cam.board && cam.board.wide === o.wide && cam.board.F; if (known) F.set(known); else for (let y = 0; y < h; y++) for (let x = 0; x < W; x++) {
     let R0 = 0, G0 = 0, B0 = 0;
     for (const [u, v] of [[.25, .25], [.75, .25], [.25, .75], [.75, .75]]) {
       const X = x + u - .5, Y = y + v - .5, w = I[6] * X + I[7] * Y + I[8];
-      const q = color((I[0] * X + I[1] * Y + I[2]) / w, (I[3] * X + I[4] * Y + I[5]) / w); R0 += q[0]; G0 += q[1]; B0 += q[2];
+      const n8 = norm8((I[0] * X + I[1] * Y + I[2]) / w, (I[3] * X + I[4] * Y + I[5]) / w, o.wide), q = color(n8.x, n8.y); R0 += q[0]; G0 += q[1]; B0 += q[2];
     }
     const k = (y * W + x) * 3; F[k] = R0 / 4; F[k + 1] = G0 / 4; F[k + 2] = B0 / 4;
   }
+  if (!known) cam.board = { wide: o.wide, F: F.slice() }; // die leere Scheibe nur einmal rechnen
   const disc = (p, rad, col, shade) => {
     const rr = Math.max(.6, rad);
     for (let y = Math.max(0, Math.floor(p.y - rr - 1)); y <= Math.min(h - 1, p.y + rr + 1); y++) for (let x = Math.max(0, Math.floor(p.x - rr - 1)); x <= Math.min(W - 1, p.x + rr + 1); x++) {

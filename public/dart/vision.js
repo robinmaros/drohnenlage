@@ -208,6 +208,70 @@ export function detectBoard(img, quick = false, seed = null) {
   return { H, score, ok: score > .38 };
 }
 
+// ---------- Drähte ausmessen ----------
+const NORM = [R.trebleIn, R.trebleOut, R.doubleIn, R.doubleOut];
+/** Kleinste-Quadrate-Welle a0 + a1 cos t + b1 sin t + a2 cos 2t + b2 sin 2t, Ausreißer (Pfeile, Schrift) fliegen raus. */
+function wave(P) {
+  const row = t => [1, Math.cos(t), Math.sin(t), Math.cos(2 * t), Math.sin(2 * t)];
+  let Q = P, c = null;
+  for (let k = 0; k < 4; k++) {
+    if (Q.length < 24) return null;
+    const A = [...Array(5)].map(() => Array(5).fill(0)), b = Array(5).fill(0);
+    for (const [t, v] of Q) { const r = row(t); for (let i = 0; i < 5; i++) { b[i] += r[i] * v; for (let j = 0; j < 5; j++) A[i][j] += r[i] * r[j]; } }
+    c = solve(A, b); if (!c) return null;
+    const e = P.map(([t, v]) => Math.abs(v - row(t).reduce((s, x, i) => s + x * c[i], 0))), m = [...e].sort((a, b) => a - b)[e.length >> 1];
+    Q = P.filter((_, i) => e[i] <= Math.max(.25, m * 2.5));
+  }
+  return { at: t => row(t).reduce((s, x, i) => s + x * c[i], 0), n: Q.length / P.length };
+}
+/**
+ * Misst, wo die Drähte dieser Scheibe wirklich liegen. Ringbreiten unterscheiden sich je nach Hersteller um mehrere
+ * Millimeter und Objektive verzeichnen: Normmaße allein machen aus einer knappen Triple eine Einfach.
+ * Liefert to(x, y): gemessene Lage -> Normscheibe und from(x, y) zurück.
+ */
+export function measureBoard(img, H) {
+  const { width: w, height: h, data } = img, rad = Math.PI / 180;
+  const px = (r, t) => {
+    const p = project(H, r * Math.sin(t), r * Math.cos(t)), x = Math.floor(p.x), y = Math.floor(p.y), f = p.x - x, g = p.y - y;
+    if (x < 0 || y < 0 || x >= w - 1 || y >= h - 1) return null;
+    const i = (y * w + x) * 4, v = c => (data[i + c] * (1 - f) + data[i + 4 + c] * f) * (1 - g) + (data[i + w * 4 + c] * (1 - f) + data[i + w * 4 + 4 + c] * f) * g;
+    return [v(0), v(1), v(2)];
+  };
+  // Farbigkeit: Rot bzw. Grün des Feldes gegen Schwarz und Weiß
+  const tint = (q, red) => q ? red ? q[0] - Math.max(q[1], q[2]) : q[1] - q[0] : null;
+  const rings = [[], [], [], []], step = .25;
+  for (let s = 0; s < 20; s++) for (const o of [-6.5, -4.3, -2.1, 0, 2.1, 4.3, 6.5]) {
+    const t = (s * 18 + o) * rad, red = s % 2 === 0;
+    for (const [k, mid] of [[0, 103], [2, 166]]) {
+      const L = []; for (let r = mid - 11; r <= mid + 11; r += step) L.push(tint(px(r, t), red));
+      if (L.includes(null)) continue;
+      const S = L.map((v, i) => (v + (L[i - 1] ?? v) + (L[i + 1] ?? v)) / 3), c = S.length >> 1;
+      const hi = [...S.slice(c - 6, c + 7)].sort((a, b) => a - b)[6], lo = [...S].sort((a, b) => a - b)[S.length * .15 | 0]; if (hi - lo < 25) continue;
+      const cut = (hi + lo) / 2;
+      for (const d of [-1, 1]) for (let i = c; i > 0 && i < S.length - 1; i += d) if (S[i + d] < cut) { const f = (S[i] - cut) / (S[i] - S[i + d]); rings[k + (d > 0)].push([t, mid - 11 + (i + d * f) * step + d * .35 - NORM[k + (d > 0)]]); break; }
+    }
+  }
+  const W = rings.map(wave); if (W.some(q => !q)) return null;
+  // Drähte zwischen den Zahlen: Wechsel hell/dunkel
+  const turns = [];
+  for (let s = 0; s < 20; s++) for (const r of [60, 72, 84, 118, 130, 142, 152]) {
+    const t0 = (s * 18 + 9) * rad, L = []; for (let a = -5; a <= 5; a += .2) { const q = px(r, t0 + a * rad); L.push(q ? (q[0] + q[1] + q[2]) / 3 : null); } if (L.includes(null)) continue;
+    const m = (a, b) => [...L.slice(a, b)].sort((x, y) => x - y)[(b - a) >> 1], A = m(0, 12), B = m(-12 + L.length, L.length); if (Math.abs(A - B) < 40) continue;
+    const cut = (A + B) / 2, up = B > A; let best = null;
+    for (let i = 1; i < L.length; i++) if (up ? L[i - 1] < cut && L[i] >= cut : L[i - 1] > cut && L[i] <= cut) { const a = -5 + (i - 1 + (cut - L[i - 1]) / (L[i] - L[i - 1])) * .2; if (best == null || Math.abs(a) < Math.abs(best)) best = a; }
+    if (best != null) turns.push([t0, best * rad]);
+  }
+  const T = wave(turns.map(([t, v]) => [t, v * 100])), lim = v => Math.max(-4.5, Math.min(4.5, v));
+  const knots = t => { const v = W.map((q, i) => NORM[i] + lim(q.at(t))); return [0, R.outerBull, ...v, v[3] + 60]; }, norm = [0, R.outerBull, ...NORM, R.doubleOut + 60];
+  const move = (r, A, B) => { let i = 1; while (i < A.length - 1 && r > A[i]) i++; return B[i - 1] + (r - A[i - 1]) * (B[i] - B[i - 1]) / (A[i] - A[i - 1]); };
+  const turn = t => T ? Math.max(-3, Math.min(3, T.at(t))) / 100 : 0;
+  return {
+    rings: W.map((q, i) => NORM[i] + [...Array(20)].reduce((s, _, k) => s + q.at(k * 18 * rad), 0) / 20), T, W,
+    to: (x, y) => { const t = Math.atan2(x, y), r = move(Math.hypot(x, y), knots(t), norm), a = t - turn(t); return { x: r * Math.sin(a), y: r * Math.cos(a) }; },
+    from: (x, y) => { const a = Math.atan2(x, y), t = a + turn(a), r = move(Math.hypot(x, y), norm, knots(t)); return { x: r * Math.sin(t), y: r * Math.cos(t) }; },
+  };
+}
+
 // ---------- Kamerageometrie ----------
 /** Bildrichtung, in die ein senkrecht steckender Pfeil an Boardposition (x,y) zeigt (Pixel für 100 mm). */
 export function normalDir(H, pp, focal) {
@@ -265,7 +329,7 @@ function range3(a) {
 /** Differenz a->b in "Farbstufen"; Schatten (gleichmäßige Abdunklung) zählt nur schwach. */
 function diffMap(a, b, mask) {
   const g = gains(a, b, mask), sh = bestShift(a, b, mask, g), w = a.width, h = a.height;
-  const D = new Float32Array(w * h), T = new Float32Array(w * h), A = a.data, B = b.data, { lo, hi } = range3(a);
+  const D = new Float32Array(w * h), T = new Float32Array(w * h), dim = new Uint8Array(w * h), A = a.data, B = b.data, { lo, hi } = range3(a);
   // Wie unruhig sind die Kanten gerade? Daraus folgt, wie weit sie wandern dürfen (0 = Stativ, 1 = ein Bildpunkt)
   const e = [];
   for (let i = 0; i < mask.length; i += 5) if (mask[i]) { const p = i * 4 + 1, q = p + (sh.dy * w + sh.dx) * 4, d = (hi[p] - lo[p]) * g[1]; if (d > 50 && B[q] !== undefined) e.push(Math.abs(B[q] - A[p] * g[1]) / d); }
@@ -279,7 +343,7 @@ function diffMap(a, b, mask) {
     const s0 = r0 + g0 + b0 + 12, s1 = r1 + g1 + b1 + 12, k = s1 / s0;
     if (k < .95 && k > .42 && s0 > 90) {
       const chroma = Math.max(Math.abs(r1 - r0 * k), Math.abs(g1 - g0 * k), Math.abs(b1 - b0 * k));
-      if (chroma < 10 + s0 * .015) { d *= .3; t *= .3; }
+      if (chroma < 10 + s0 * .015) { d *= .3; t *= .3; dim[i] = 1; }
     }
     D[i] = d; T[i] = t;
   }
@@ -289,7 +353,7 @@ function diffMap(a, b, mask) {
     const i = y * w + x;
     O[i] = (D[i] * 4 + (D[i - 1] + D[i + 1] + D[i - w] + D[i + w]) * 2 + D[i - w - 1] + D[i - w + 1] + D[i + w - 1] + D[i + w + 1]) / 16;
   }
-  return { D: O, T, slack, shift: sh, gain: g };
+  return { D: O, T, dim, slack, shift: sh, gain: g };
 }
 function components(D, w, h, thr, minArea) {
   const lab = new Int32Array(w * h), out = [], st = [];
@@ -322,13 +386,13 @@ const span = (px, w, L) => {
 const across = (i, w, L) => -(i % w - L.x) * L.dy + ((i / w | 0) - L.y) * L.dx;
 const along = (i, w, L) => (i % w - L.x) * L.dx + ((i / w | 0) - L.y) * L.dy;
 
-const FIT = 1.1;
+const FIT = 1.1, SHADE = .15;
 /**
  * Passt ein Pfeilmodell an: Spitze p, Bildvektor v für 100 mm Pfeillänge. v folgt aus der Kameralage plus etwas Neigung.
  * Vor der Spitze und neben dem Barrel muss es leer sein, Barrel und Schaft belegt, breite Teile nur hinten (Flight).
  */
 function fitDart(px, D, w, h, geo, thr, noise) {
-  const lo = Math.min(thr * .5, noise * 1.6), { H, Hi, dir, mm } = geo, step = Math.max(1, px.length / 90), Q = [];
+  const lo = Math.min(thr * .5, noise * 1.6), { H, Hi, dir, mm, dim } = geo, step = Math.max(1, px.length / 90), Q = [];
   for (let i = 0; i < px.length; i += step) Q.push(px[i | 0]);
   const F = (x, y) => { x = Math.round(x); y = Math.round(y); return x < 0 || y < 0 || x >= w || y >= h ? 0 : Math.min(1, Math.max(0, D[y * w + x] - lo) / (thr * 1.2 - lo)); };
   const c = Q.reduce((a, i) => ({ x: a.x + i % w / Q.length, y: a.y + (i / w | 0) / Q.length }), { x: 0, y: 0 });
@@ -353,7 +417,10 @@ function fitDart(px, D, w, h, geo, thr, noise) {
   for (const t of top) { if (start.length >= 5 || t.f < top[0].f - .7) break; if (!start.some(q => Math.hypot(t.q[0] - q.q[0], t.q[1] - q.q[1]) < 9 * mm)) start.push(t); }
   for (const t of start) {
     const m = nelderMead(z => -rate([z[0] * mm, z[1] * mm, z[2] / 20, z[3] / 20]), [t.q[0] / mm, t.q[1] / mm, t.q[2] * 20, t.q[3] * 20], 2.5, 70), z = m.x;
-    all.push({ f: -m.f, x: z[0] * mm, y: z[1] * mm, a: z[2] / 20, e: z[3] / 20 }); if (!best || -m.f > best.f) best = all.at(-1);
+    // Ein Pfeil, der nur aus Abdunklung besteht, ist eher ein Schatten
+    const sx = v0.x + X.x * z[2] / 20 + Y.x * z[3] / 20, sy = v0.y + X.y * z[2] / 20 + Y.y * z[3] / 20; let dark = 0;
+    for (let t = 4; t <= 76; t += 4) { const u = Math.round(z[0] * mm + sx * t / 100), v = Math.round(z[1] * mm + sy * t / 100); if (u >= 0 && v >= 0 && u < w && v < h && dim[v * w + u]) dark++; }
+    all.push({ f: -m.f - dark / 19 * SHADE, x: z[0] * mm, y: z[1] * mm, a: z[2] / 20, e: z[3] / 20 }); if (!best || all.at(-1).f > best.f) best = all.at(-1);
   }
   const vx = v0.x + X.x * best.a + Y.x * best.e, vy = v0.y + X.y * best.a + Y.y * best.e, len = Math.hypot(vx, vy);
   // Zweitbeste Deutung an anderer Stelle, falls sie fast genauso gut passt
@@ -379,7 +446,7 @@ function locateTip(px, D, w, h, geo, noise, thr, others = []) {
   let M = fitDart(px, D, w, h, geo, thr, noise);
   // Barrel und Flight können als getrennte Flecken erscheinen: Modell auch an alle Teile in Reichweite anpassen
   const near1 = others.filter(q => q !== px && q.length > 12 * mm * mm && Math.hypot(q.reduce((s, i) => s + i % w, 0) / q.length - c0.x, q.reduce((s, i) => s + (i / w | 0), 0) / q.length - c0.y) < Math.max(90 * mm, vl * 1.3));
-  if (near1.length) { const all = px.concat(...near1), N = fitDart(all, D, w, h, geo, thr, noise); if (N.f > M.f - .3) { M = N; px = all; } }
+  if (near1.length) { const all = [...new Set(px.concat(...near1))], N = fitDart(all, D, w, h, geo, thr, noise); if (N.f > M.f - .3) { M = N; px = all; } }
   if (M.f > FIT) { // Modell sitzt: Achse, Richtung und vorderer Teil stehen damit fest
     const all = px, front = 85 * M.k;
     L = { x: M.x, y: M.y, dx: M.dx, dy: M.dy, ratio: 9 };
@@ -426,13 +493,13 @@ export function findDarts(before, after, geo, mask, empty) {
   const w = before.width, h = before.height, Hi = invert(geo.H);
   const c0 = project(geo.H, 0, 0), e = project(geo.H, 100, 0), e2 = project(geo.H, 0, 100);
   const mm = Math.sqrt(Math.hypot(e.x - c0.x, e.y - c0.y) * Math.hypot(e2.x - c0.x, e2.y - c0.y)) / 100;
-  const { D, T, slack, shift, gain } = diffMap(before, after, mask);
+  const { D, T, dim, slack, shift, gain } = diffMap(before, after, mask);
   const sample = []; for (let i = 0; i < D.length; i += 23) if (mask[i]) sample.push(D[i]);
   sample.sort((a, b) => a - b);
   const noise = sample[sample.length * .5 | 0] || 2, total = sample.length;
   const thr = Math.max(16, noise * 4.5);
   const area = sample.filter(v => v > thr).length / total;
-  const G = { H: geo.H, Hi, dir: normalDir(geo.H, geo.pp, geo.focal), mm };
+  const G = { H: geo.H, Hi, dir: normalDir(geo.H, geo.pp, geo.focal), mm, dim };
   let groups = components(D, w, h, thr, Math.max(8, 10 * mm * mm));
   // Teilstücke desselben Pfeils zusammenfassen: gemeinsam müssen sie einen schmalen Streifen
   // ergeben, der zur erwarteten Pfeilrichtung passt und nicht länger ist als ein Pfeil.
@@ -464,21 +531,49 @@ export function findDarts(before, after, geo, mask, empty) {
     for (const i of px) { const u = i + shift.dy * w + shift.dx, q = u * 4; if (Math.max(...[0, 1, 2].map(c => Math.abs(after.data[q + c] - empty.data[q + c] * ge[c]))) > thr) n++; }
     return n > px.length * .5;
   };
+  const faint = components(D, w, h, Math.max(thr * .65, noise * 2.6), Math.max(6, 8 * mm * mm)); // auch schwach sichtbare Teile (Metall auf hellem Feld)
   const darts = [];
   if (area < .3) for (const px of groups) {
     if (px.length < 70 * mm * mm || px.length > 6500 * mm * mm) continue; // Krümel bzw. Hand
     let core = 0; for (const i of px) if (T[i] > thr) core++;
     if (core < Math.max(px.length * .3, 45 * mm * mm)) continue; // nur verrutschte Kanten
     if (!isNew(px)) continue;
-    const t = locateTip(px, D, w, h, G, noise, thr, groups);
+    const t = locateTip(px, D, w, h, G, noise, thr, faint);
     if (t.len < Math.min(22 * mm, Math.max(6 * mm, t.vl * .4)) || (t.vl > 50 * mm && t.ratio < 1.5)) continue;
     const q = { x: t.p.x, y: t.p.y }, b = project(Hi, q.x, q.y);
-    if (Math.hypot(b.x, b.y) > 260) continue;
-    if (darts.some(d => Math.hypot(d.x - b.x, d.y - b.y) < 5)) continue; // Barrel und Flight desselben Pfeils
-    darts.push({ x: b.x, y: b.y, ...fieldAt(b.x, b.y), wire: wireDistance(b.x, b.y), px: { x: q.x + shift.dx, y: q.y + shift.dy }, size: px.length, dir: t.dir, fit: t.fit, alt: t.rival ? (g => fieldAt(g.x, g.y))(project(Hi, t.rival.x, t.rival.y)) : null });
+    if (Math.hypot(b.x, b.y) > 285) continue;
+    if (darts.some(d => Math.hypot(d.raw.x - b.x, d.raw.y - b.y) < 5)) continue; // Barrel und Flight desselben Pfeils
+    darts.push({ raw: b, ...scored(b, geo), px: { x: q.x + shift.dx, y: q.y + shift.dy }, size: px.length, dir: t.dir, fit: t.fit, alt: t.rival ? (g => { const { n, m } = scored(g, geo); return { n, m }; })(project(Hi, t.rival.x, t.rival.y)) : null });
   }
   darts.sort((a, b) => b.size - a.size);
   return { darts: darts.filter((d, i) => (i === 0 || d.size > darts[0].size * .3) && !darts.some(q => q !== d && q.fit > d.fit - .3 && onBody(d, q, mm))).slice(0, 3), area, noise, shift, gain, mm };
+}
+/** Gemessene Lage auf die Normscheibe übertragen und werten. */
+export function scored(b, geo) { const p = geo.map ? geo.map.to(b.x, b.y) : b; return { x: p.x, y: p.y, ...fieldAt(p.x, p.y), wire: wireDistance(p.x, p.y) }; }
+/**
+ * Nahaufnahme: misst die Spitze in stark vergrößerten Ausschnitten nach. before/after: gleich große Quadrate mit
+ * s Bildpunkten je mm, Mitte = grob gefundene Spitze, after über mehrere Fotos gemittelt. dir: Richtung zum Flight.
+ * Liefert die Verschiebung der Spitze in mm im Bild oder null, wenn die Nahaufnahme nichts Eindeutiges zeigt.
+ */
+export function closeTip(before, after, dir, s) {
+  const n = before.width, c = (n - 1) / 2, { D, shift } = diffMap(before, after, new Uint8Array(n * n).fill(1)), S = box(D, n, n, Math.max(1, Math.round(s * .2)));
+  const at = (t, q) => { const x = Math.round(c + (t * dir.x - q * dir.y) * s), y = Math.round(c + (t * dir.y + q * dir.x) * s); return x < 0 || y < 0 || x >= n || y >= n ? 0 : S[y * n + x]; };
+  const mid = L => L.sort((a, b) => a - b)[L.length >> 1], back = []; for (let t = -10; t < 0; t += .5) for (const q of [-7, -5.5, 5.5, 7]) back.push(at(t, q));
+  const noise = back.sort((a, b) => a - b)[back.length * .8 | 0], cut = Math.max(6, noise * 1.6);
+  // Achse: Schwerpunkt jeder Querlinie durch Spitze und Barrel, Ausreißer verwerfen
+  let P = []; for (let t = 1.5; t < 30; t += .5) { let w = 0, m = 0; for (let q = -3.2; q <= 3.2; q += .2) { const v = Math.max(0, at(t, q) - cut); w += v; m += v * q; } if (w > cut * 2) P.push([t, m / w]); }
+  if (P.length < 20) return null;
+  let a = 0, b = 0;
+  for (let k = 0; k < 4; k++) { const N = P.length, st = P.reduce((u, p) => u + p[0], 0) / N, sq = P.reduce((u, p) => u + p[1], 0) / N; b = P.reduce((u, p) => u + (p[0] - st) * (p[1] - sq), 0) / P.reduce((u, p) => u + (p[0] - st) ** 2, 0); a = sq - b * st; const e = mid(P.map(p => Math.abs(p[1] - a - b * p[0]))), L = P.filter(p => Math.abs(p[1] - a - b * p[0]) <= Math.max(.35, e * 2.5)); if (L.length < 14 || L.length === N) break; P = L; }
+  if (Math.abs(a) > 2.5 || Math.abs(b) > .25) return null;
+  const line = t => Math.max(at(t, a + b * t - .35), at(t, a + b * t), at(t, a + b * t + .35)), body = []; for (let t = 2; t < 14; t += .5) body.push(line(t));
+  const low = Math.max(cut, mid(body) * .3); let tip = null;
+  // Über einem Draht hebt sich die Spitze oft nicht ab: kurze Lücken überspringen, wenn dahinter wieder ein Stück folgt
+  for (let t = 6, gap = 0, run = 0; t > -9 && gap < 2.6; t -= .2) if (line(t) > low) { run += .2; if (gap < 1 || run > .9) { tip = t; gap = 0; } } else { run = 0; gap += .2; }
+  if (tip == null || tip < -7) return null;
+  if (tip > 3) tip = -1.1; // endet mitten im Pfeil: nur die Seitenlage übernehmen
+  // Sichtbar endet die 2,3 mm dicke Stahlspitze am Rand des Einstichs, gewertet wird seine Mitte
+  const q = a + b * tip; return { t: tip + 1.1 + (shift.dx * dir.x + shift.dy * dir.y) / s, q: q + (shift.dy * dir.x - shift.dx * dir.y) / s };
 }
 /** Liegt Fund d auf Schaft oder Flight von Pfeil q? */
 const onBody = (d, q, mm) => { const x = d.px.x - q.px.x, y = d.px.y - q.px.y, a = (x * q.dir.x + y * q.dir.y) / mm, c = Math.abs(x * q.dir.y - y * q.dir.x) / mm; return a > 12 && a < 130 && c < 24; };
@@ -498,7 +593,7 @@ export function blob(a, b, mask, thr = 24) {
   return components(D, w, a.height, thr, 3)[0]?.length || 0;
 }
 /** Maske: Scheibe plus Rand, in den die Pfeile hineinragen. */
-export function boardMask(H, w, h, radius = 262) {
+export function boardMask(H, w, h, radius = 290) {
   const M = new Uint8Array(w * h), Hi = invert(H);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const p = project(Hi, x, y); if (p.x * p.x + p.y * p.y < radius * radius) M[y * w + x] = 1; }
   return M;
@@ -508,11 +603,12 @@ export function boardMask(H, w, h, radius = 262) {
  * Beobachtet die Scheibe. grab(size) liefert den Kameraausschnitt mit längster Kante "size".
  * geoFor(img) liefert {H, pp, focal} passend zum Bild. anchor: Bild, zu dem H gehört; ohne Angabe das erste.
  * Jedes Bild wird erst auf den Anker zurückgerechnet, danach zählt nur noch, was sich auf der Scheibe ändert.
+ * take() hält ein Foto in voller Kameraauflösung fest, patch(fotos, u, v, halb, n) liefert daraus einen vergrößerten Ausschnitt.
  * Ereignisse: dart, cleared, moving, still, blocked, lost (Scheibe nicht mehr zu verfolgen: neu suchen und relocate rufen)
  */
 export class Watcher {
-  constructor({ grab, geoFor, on, anchor, small = 240, full = 900 }) {
-    Object.assign(this, { grab, geoFor, on, small, full, lostAt: 0 });
+  constructor({ grab, geoFor, on, anchor, take, patch, small = 240, full = 900 }) {
+    Object.assign(this, { grab, geoFor, on, take, patch, small, full, lostAt: 0 });
     this.reset(); if (anchor) this.follow(anchor);
   }
   follow(img) { const Hi = invert(this.geoFor(img).H), w = img.width; this.tracker = new Tracker(img, (u, v) => { const p = project(Hi, u * w - .5, v * w - .5); return p.x * p.x + p.y * p.y < 225 * 225; }); }
@@ -521,9 +617,21 @@ export class Watcher {
   relocate(M) { this.tracker.M = M; this.lostAt = 0; this.prev = null; }
   /** Großes Bild passend zum kleinen s. Schlägt währenddessen etwas ein, gilt es nicht (sonst steckt der Pfeil schon in der Vorlage). */
   big(s, m, now) {
-    const f = this.grab(this.full), raw = f && this.grab(this.small);
-    if (raw && this.tracker.track(raw) && blob(s, steady(raw, this.tracker.M, this.empty?.s), m) < 1.5e-4 * s.width * s.height) return steady(f, this.tracker.refine(f), this.empty?.f);
+    const shot = this.take?.(this), f = this.grab(this.full, null, shot), raw = f && this.grab(this.small);
+    if (raw && this.tracker.track(raw) && blob(s, steady(raw, this.tracker.M, this.empty?.s), m) < 1.5e-4 * s.width * s.height) { const M = this.tracker.refine(f), o = steady(f, M, this.empty?.f); if (shot) o.shot = { cv: shot, M }; return o; }
     this.lastMove = now; this.prev = null; return null;
+  }
+  /** Holt die Spitze aus den Fotos in voller Auflösung groß heran und misst sie dort nach. */
+  closeUp(d, shots, geo, f, mm) {
+    const old = this.ref.f.shot; if (!this.patch || !old || !shots.length) return d;
+    try {
+      const w = f.width, p = project(geo.H, d.raw.x, d.raw.y), s = 6, half = 32, n = half * 2 * s + 1, u = (p.x + .5) / w, v = (p.y + .5) / w, h = half * mm / w;
+      const after = this.patch(shots, u, v, h, n), t = closeTip(this.patch([old], u, v, h, n), after, d.dir, s); let q = p;
+      if (t) { q = { x: p.x + (t.t * d.dir.x - t.q * d.dir.y) * mm, y: p.y + (t.t * d.dir.y + t.q * d.dir.x) * mm }; d.raw = project(invert(geo.H), q.x, q.y); Object.assign(d, scored(d.raw, geo)); }
+      const at = (x, y) => { const b = geo.map ? geo.map.from(x, y) : { x, y }, z = project(geo.H, b.x, b.y); return { x: ((z.x - p.x) / mm + half) * s, y: ((z.y - p.y) / mm + half) * s }; };
+      d.photo = { img: after, at, tip: { x: ((q.x - p.x) / mm + half) * s, y: ((q.y - p.y) / mm + half) * s }, near: !!t };
+    } catch (e) { console.error(e); }
+    return d;
   }
   reset() { this.ref = this.empty = this.prev = null; this.count = 0; this.lastMove = 0; this.state = ''; this.blockedSince = 0; }
   set(s) { if (s !== this.state) { this.state = s; this.on(s); } }
@@ -590,11 +698,15 @@ export class Watcher {
     if (!r.darts.length && (this.tries = (this.tries || 0) + 1) < 6) { this.lastMove = now; return; }
     // Mehrfach messen: Pfeile schwingen nach dem Einschlag, einzelne Bilder rauschen. Zwei übereinstimmende Bilder genügen, sonst entscheidet die Mehrheit.
     if (r.darts.length) {
-      const L = this.votes ||= []; L.push(r); const gap = (a, b) => a.darts.length !== b.darts.length ? 99 : Math.max(...a.darts.map(d => Math.min(...b.darts.map(q => Math.hypot(d.x - q.x, d.y - q.y)))));
+      const L = this.votes ||= []; r.shot = f.shot; L.push(r); const gap = (a, b) => a.darts.length !== b.darts.length ? 99 : Math.max(...a.darts.map(d => Math.min(...b.darts.map(q => Math.hypot(d.x - q.x, d.y - q.y)))));
       const same = L.slice(0, -1).find(q => gap(q, r) < 1.5);
       if (!same && L.length < 5) return;
       const pick = same ? r : L.map(a => ({ a, s: L.reduce((t, b) => t + Math.min(30, gap(a, b)), 0) })).sort((x, y) => x.s - y.s)[0].a, peers = L.filter(q => gap(pick, q) < 1.5 && gap(q, pick) < 1.5);
-      r = { ...pick, darts: pick.darts.map(d => { const m = peers.map(q => q.darts.reduce((x, y) => Math.hypot(y.x - d.x, y.y - d.y) < Math.hypot(x.x - d.x, x.y - d.y) ? y : x)), x = m.reduce((t, q) => t + q.x, 0) / m.length, y = m.reduce((t, q) => t + q.y, 0) / m.length; return { ...d, x, y, ...fieldAt(x, y), wire: wireDistance(x, y) }; }) };
+const geo = this.geoFor(f), shots = peers.map(q => q.shot).filter(Boolean);
+      r = { ...pick, darts: pick.darts.map(d => {
+        const m = peers.map(q => q.darts.reduce((x, y) => Math.hypot(y.x - d.x, y.y - d.y) < Math.hypot(x.x - d.x, x.y - d.y) ? y : x).raw), raw = { x: m.reduce((t, q) => t + q.x, 0) / m.length, y: m.reduce((t, q) => t + q.y, 0) / m.length };
+        return this.closeUp({ ...d, raw, ...scored(raw, geo) }, shots, geo, f, pick.mm);
+      }) };
     }
     this.votes = null; this.tries = 0; this.ref = cur; this.refAt = now;
     for (const d of r.darts) {

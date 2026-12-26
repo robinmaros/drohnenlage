@@ -1,7 +1,7 @@
 // Ablauf einer Aufnahme: Hand im Bild, drei Pfeile, herausziehen, Lichtwechsel.
 import test from 'node:test'; import assert from 'node:assert/strict';
 import { camera, scene } from './render.mjs';
-import { Watcher, rescale } from '../../public/dart/vision.js';
+import { Watcher, rescale, measureBoard } from '../../public/dart/vision.js';
 import { centerOf, label, fieldAt } from '../../public/dart/board.js';
 const W = 960, H = 540;
 const scaled = (img, size) => { // Flächenmittel wie drawImage
@@ -29,4 +29,14 @@ test('Kamera wackelt und verrutscht: keine erfundenen Pfeile', () => {
   show([], [0, 1, 2]); show([], [3, 2, 3]); show(D.slice(0, 1), [3, 4, 5]); show(D, [5, 4, 6]); show(D, [7, 6, 7]);
   assert.deepEqual(log.filter(e => /\d/.test(e)), ['T20', '19']); assert.ok(!log.includes('cleared'));
   show([], [6, 7, 6]); assert.ok(log.includes('cleared'));
+});
+
+test('Breite Ringe werden ausgemessen, Pfeil neben der Scheibe zählt als daneben', () => {
+  const cam = camera([-430, -160, 760], [0, 0, 0], 800, W, H, .02), wide = 1.7, empty = scene(cam, [], { wide }), map = measureBoard(empty, cam.H), log = []; let cur, t = 0;
+  const q = map.to(0, 98.6), bed = map.to(0, 96); assert.equal(label(fieldAt(q.x, q.y)), 'T20'); assert.equal(label(fieldAt(bed.x, bed.y)), '20');
+  const b = map.from(q.x, q.y); assert.ok(Math.hypot(b.x, b.y - 98.6) < .3);
+  const w = new Watcher({ grab: s => scaled(cur, s), geoFor: i => ({ map, H: rescale(cam.H, i.width / W, 0, 0), pp: { x: i.width / 2, y: i.height / 2 }, focal: i.width * .85 }), on: (e, d) => log.push(d ? label(d) : e) });
+  const D = [{ x: 0, y: 99.4, ay: -.1, spin: .5 }, { x: -120, y: 200, ay: -.1, spin: 1 }], show = img => { cur = img; for (let k = 0; k < 10; k++) w.tick(t += 110); };
+  show(empty); show(scene(cam, D.slice(0, 1), { wide, seed: 3 })); show(scene(cam, D, { wide, seed: 4 }));
+  console.log(log.join(' ')); assert.deepEqual(log.filter(e => /\d/.test(e)), ['T20', '0']);
 });

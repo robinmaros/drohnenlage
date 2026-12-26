@@ -72,12 +72,12 @@ app.addEventListener('submit', async e => {
 // ---------- Spielauswahl ----------
 const VIEWS = {}, AFTER = {};
 const lastSetup = () => ls.get('setup');
-const LIT = '#f2c14e', RED = '#e2402f', GRN = '#22a862', CRM = '#f1e4c6';
+const LIT = '#84ebcc', RED = '#1fc1b3', GRN = '#1c8092', CRM = '#d6ebe7';
 const MINI = {
   x01: (n, m) => n === 20 ? (m === 3 ? RED : m === 2 ? RED : CRM) : 0, cricket: n => n >= 15 ? (n === 25 ? GRN : ORDER.indexOf(n) % 2 ? CRM : LIT) : 0,
-  clock: (n, m) => { const i = n === 25 ? 99 : n; return i <= 13 && m === 1 ? `rgba(34,168,98,${.25 + i / 17})` : i === 14 && m === 1 ? LIT : 0; }, shanghai: (n, m) => n === 7 ? [0, CRM, RED, LIT][m] : 0,
-  killer: (n, m) => m === 2 && n !== 25 ? ({ 20: LIT, 6: RED, 3: GRN, 11: CRM }[n] || 0) : 0, halve: n => [20, 1, 18, 4, 13, 6, 10, 15, 2, 17].includes(n) ? '#c9b98f' : 0,
-  highscore: (n, m) => m === 3 ? (n >= 15 ? RED : '#8a2c22') : 0, bobs27: (n, m) => m === 2 && n !== 25 ? (ORDER.indexOf(n) % 2 ? GRN : RED) : 0,
+  clock: (n, m) => { const i = n === 25 ? 99 : n; return i <= 13 && m === 1 ? `rgba(37,179,164,${.25 + i / 17})` : i === 14 && m === 1 ? LIT : 0; }, shanghai: (n, m) => n === 7 ? [0, CRM, RED, LIT][m] : 0,
+  killer: (n, m) => m === 2 && n !== 25 ? ({ 20: LIT, 6: RED, 3: GRN, 11: CRM }[n] || 0) : 0, halve: n => [20, 1, 18, 4, 13, 6, 10, 15, 2, 17].includes(n) ? '#97ccc1' : 0,
+  highscore: (n, m) => m === 3 ? (n >= 15 ? RED : '#147971') : 0, bobs27: (n, m) => m === 2 && n !== 25 ? (ORDER.indexOf(n) % 2 ? GRN : RED) : 0,
   target: (n, m) => n === 20 && m === 3 ? LIT : n === 25 ? 0 : 0, checkout: (n, m) => (n === 20 && m === 3) || (n === 16 && m === 2) || (n === 19 && m === 1) ? LIT : 0,
 };
 const minis = {}, mini = k => minis[k] ||= miniBoard(MINI[k]);
@@ -95,7 +95,7 @@ VIEWS.play = () => {
   <section class="wrap"><h2>Spiele</h2><div class="tiles">${['x01', 'cricket', 'clock', 'shanghai', 'killer', 'halve', 'highscore'].map(tile).join('')}</div><h2>Training</h2><div class="tiles">${['bobs27', 'target', 'checkout'].map(tile).join('')}</div></section>`;
 };
 // Gezeichnete Pfeile für das Titelbild
-const stuck = a => a.map(([x, y], i) => `<g transform="translate(${x} ${-y}) rotate(${-38 + i * 7})"><path d="M0 0L60 0" stroke="#000" stroke-opacity=".35" stroke-width="7" transform="translate(4 10)"/><path d="M0 0h14" stroke="#cfccc4" stroke-width="2"/><path d="M13 -3h30v6h-30z" fill="#b9b2a2"/><path d="M18 -3v6M23 -3v6M28 -3v6M33 -3v6M38 -3v6" stroke="#6d675b" stroke-width="1.6"/><path d="M43 -1.800h26v3.600h-26z" fill="#2a2621"/><path d="M66 0l9 -13h22l-6 13 6 13h-22z" fill="${['#cf3327', '#e9dcbf', '#1b8a50'][i]}"/><path d="M66 0h26" stroke="#0004" stroke-width="1.5"/></g>`).join('');
+const stuck = a => a.map(([x, y], i) => `<g transform="translate(${x} ${-y}) rotate(${-38 + i * 7})"><path d="M0 0L60 0" stroke="#000" stroke-opacity=".35" stroke-width="7" transform="translate(4 10)"/><path d="M0 0h14" stroke="#cad4d2" stroke-width="2"/><path d="M13 -3h30v6h-30z" fill="#a8bdb9"/><path d="M18 -3v6M23 -3v6M28 -3v6M33 -3v6M38 -3v6" stroke="#517177" stroke-width="1.6"/><path d="M43 -1.800h26v3.600h-26z" fill="#1d2b2e"/><path d="M66 0l9 -13h22l-6 13 6 13h-22z" fill="${['#1cada1', '#cce6e1', '#176977'][i]}"/><path d="M66 0h26" stroke="#0004" stroke-width="1.5"/></g>`).join('');
 
 function openSetup(m, opts) {
   const l = lastSetup(), known = new Set(D().players.map(p => p.id));
@@ -162,7 +162,7 @@ function onCam(ev, d) {
   if (ev === 'dart') {
     if (isBot() || S.done) return;
     if (S.over) { toast('Mehr als drei Pfeile? Zieh sie erst heraus.'); return; }
-    const x = Math.round(d.x * 10) / 10, y = Math.round(d.y * 10) / 10; doubt = d.alt && { x, y, f: d.alt };
+    const x = Math.round(d.x * 10) / 10, y = Math.round(d.y * 10) / 10; snaps = [...snaps.slice(-5), { x, y, alt: d.alt, photo: d.photo }];
     throwDart([d.n, d.m, x, y]);
   } else if (ev === 'cleared') { if (!isBot() && !S.done && S.darts.length) next(); }
   else { camMsg = CAMTEXT[ev] || ''; if (ev === 'still' && !C.cam.watcher?.count) camMsg = S.darts.length ? 'Bereit' : 'Bereit, wirf los'; paintCam(); }
@@ -256,8 +256,12 @@ function paint() {
   else if (G.mode === 'x01') hint = 'Erst ein Doppel zum Einstieg'; else if (aim) hint = `Ziel <kbd>${label(aim)}</kbd>`;
   $('#turn').innerHTML = `<div class="slots">${[0, 1, 2].map(i => { const d = S.darts[i], close = d && d.x != null && !pl.bot && G.cam && wireDistance(d.x, d.y) < 2.2; return `<button data-slot="${i}" ${d && !S.done && pl.bot == null ? '' : 'disabled'} class="${d ? 'hit m' + d.m : ''} ${slot === i ? 'edit' : ''} ${close ? 'close' : ''} ${i === S.darts.length - 1 ? 'new' : ''}" aria-label="Pfeil ${i + 1}${d ? ': ' + label(d) + ', antippen zum Ändern' : ''}">${d ? label(d) : '·'}${close ? '<small>knapp</small>' : ''}</button>`; }).join('')}<b class="sum">${total}${M.unit ? `<small>${M.unit}</small>` : ''}</b></div>
     <p class="aim">${slot >= 0 ? `Pfeil ${slot + 1} neu eingeben` : hint}</p>${G.learn && !S.darts.length && S.last && G.players[S.last.p].bot == null ? `<p class="tip">${esc(liveTip(G, S))}</p>` : ''}`;
-  const lastD = S.darts.at(-1), alt = G.cam && slot < 0 && !S.done && pl.bot == null && lastD?.x != null && (wireDistance(lastD.x, lastD.y) < 2.2 ? neighbour(lastD) : doubt?.x === lastD.x && doubt.y === lastD.y && label(doubt.f) !== label(lastD) && doubt.f);
-  if (alt) $('.aim').insertAdjacentHTML('beforebegin', `<button class="sec alt" data-alt="${alt.n},${alt.m}">Oder war es ${label(alt)}?</button>`);
+  const lastD = S.darts.at(-1), snap = lastD?.x != null && shotOf(lastD);
+  if (G.cam && slot < 0 && !S.done && pl.bot == null && lastD?.x != null && (snap || wireDistance(lastD.x, lastD.y) < 2.2)) {
+    const near = wireDistance(lastD.x, lastD.y) < 2.2, L = []; for (const f of [near && neighbour(lastD), snap?.alt]) if (f && label(f) !== label(lastD) && !L.some(q => label(q) === label(f))) L.push(f);
+    $('.aim').insertAdjacentHTML('beforebegin', `<div class="shot">${snap?.photo ? `<button class="zoomin" data-do="bigShot" aria-label="Nahaufnahme groß zeigen"><canvas width="336" height="336"></canvas></button>` : ''}<div><p>Pfeil ${S.darts.length}: ${lastD.m ? label(lastD) : 'daneben'}${near ? ', knapp' : ''}</p><div class="fix">${L.map(f => `<button class="sec" data-alt="${f.n},${f.m}" aria-label="Es war ${label(f)}">${label(f)}?</button>`).join('')}<button class="sec other" data-slot="${S.darts.length - 1}">Ändern</button></div></div></div>`);
+    if (snap?.photo) drawShot($('.shot canvas'), snap.photo, 1.9);
+  }
   // Eingabe
   $$('[data-input]').forEach(b => b.setAttribute('aria-pressed', b.dataset.input === input));
   $('#pcam').hidden = input !== 'cam'; const pin = $('#pin'); pin.hidden = input === 'cam';
@@ -269,15 +273,28 @@ function paint() {
   $('[data-do=undo]').disabled = !G.events.length || !!S.done;
   paintCam();
 }
-let seenAt = '', doubt = null; // doubt: zweite Deutung des letzten Pfeils
+let seenAt = '', snaps = []; // Nahaufnahmen der letzten Pfeile, nur im Speicher
+const shotOf = d => snaps.find(q => q.x === d.x && q.y === d.y);
+/** Nahaufnahme mit Drähten und Fadenkreuz. zoom 1 = ganzer Ausschnitt (64 mm). */
+function drawShot(c, p, zoom = 1) {
+  const n = p.img.width, x = c.getContext('2d'), t = document.createElement('canvas'), k = c.width / n * zoom, u = c.width / 336; t.width = t.height = n; t.getContext('2d').putImageData(new ImageData(p.img.data, n, n), 0, 0);
+  const ox = c.width / 2 - p.tip.x * k, oy = c.width / 2 - p.tip.y * k, at = (a, b) => { const q = p.at(a, b); return [q.x * k + ox, q.y * k + oy]; };
+  x.fillStyle = '#0b1416'; x.fillRect(0, 0, c.width, c.width); x.imageSmoothingQuality = 'high'; x.drawImage(t, ox, oy, n * k, n * k);
+  x.strokeStyle = '#7dffe6'; x.globalAlpha = .75; x.lineWidth = 1.6 * u;
+  for (const r of [R.bull, R.outerBull, R.trebleIn, R.trebleOut, R.doubleIn, R.doubleOut]) { x.beginPath(); for (let i = 0; i <= 240; i++) x.lineTo(...at(r * Math.sin(i * Math.PI / 120), r * Math.cos(i * Math.PI / 120))); x.stroke(); }
+  for (let i = 0; i < 20; i++) { const a = (i * 18 + 9) * Math.PI / 180; x.beginPath(); for (let r = R.outerBull; r <= R.doubleOut; r += 6) x.lineTo(...at(r * Math.sin(a), r * Math.cos(a))); x.stroke(); }
+  x.globalAlpha = 1; const m = c.width / 2, s = 9 * u;
+  for (const [w, f] of [[5 * u, '#000a'], [2.4 * u, '#fff']]) { x.strokeStyle = f; x.lineWidth = w; x.beginPath(); x.arc(m, m, s, 0, 7); for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { x.moveTo(m + a * s, m + b * s); x.lineTo(m + a * s * 2.2, m + b * s * 2.2); } x.stroke(); }
+}
+function bigShot() { const d = S?.darts.at(-1), q = d && shotOf(d); if (!q?.photo) return; openSheet(`<h2>Pfeil ${S.darts.length}: ${d.m ? label(d) : 'daneben'}</h2><canvas class="bigshot" width="900" height="900"></canvas><p class="hint">Das Fadenkreuz zeigt, wo die App die Spitze sieht, die Linien zeigen die Drähte.</p><div class="acts"><button class="pri" data-do="close">Schließen</button></div>`); drawShot($('.bigshot'), q.photo, 1.25); }
 function paintCam(track) {
   if (track) { const H = C.liveH(); if (!H) return; const p = project(H, 0, 100), q = project(H, 100, 0), k = [p.x, p.y, q.x, q.y].map(v => Math.round(v * 2)).join(); if (k === seenAt) return; seenAt = k; }
   const m = $('#cammsg'); if (!m) return; m.textContent = camMsg || 'Bereit';
   const v = $('#cam svg'); if (!v || !C.cam.H) return;
   const u = C.crop().w / 300;
-  const H = C.liveH(); v.innerHTML = rings(H, u * .8, .5) + S.darts.map((d, i) => { if (d.x == null || G.players[S.cur].bot != null) return ''; const p = project(H, d.x, d.y); return `<g class="dart" transform="translate(${p.x} ${p.y}) scale(${u})"><circle r="5"/><path d="M-9 0h5M4 0h5M0 -9v5M0 4v5"/><text x="9" y="-7">${label(d)}</text></g>`; }).join('');
+  const H = C.liveH(); const wire = (a, b) => C.cam.map ? C.cam.map.from(a, b) : { x: a, y: b }; v.innerHTML = rings(H, u * .8, .5, wire) + S.darts.map((d, i) => { if (d.x == null || G.players[S.cur].bot != null) return ''; const b = wire(d.x, d.y), p = project(H, b.x, b.y); return `<g class="dart" transform="translate(${p.x} ${p.y}) scale(${u})"><circle r="5"/><path d="M-9 0h5M4 0h5M0 -9v5M0 4v5"/><text x="9" y="-7">${label(d)}</text></g>`; }).join('');
 }
-const rings = (H, w, o) => [R.outerBull, R.trebleIn, R.trebleOut, R.doubleIn, R.doubleOut].map(r => `<polygon fill="none" stroke="#7dffb4" stroke-opacity="${o}" stroke-width="${w}" points="${[...Array(60)].map((_, i) => { const p = project(H, r * Math.sin(i * Math.PI / 30), r * Math.cos(i * Math.PI / 30)); return p.x.toFixed(1) + ',' + p.y.toFixed(1); }).join(' ')}"/>`).join('');
+const rings = (H, w, o, wire = (x, y) => ({ x, y })) => [R.outerBull, R.trebleIn, R.trebleOut, R.doubleIn, R.doubleOut].map(r => `<polygon fill="none" stroke="#7dffb4" stroke-opacity="${o}" stroke-width="${w}" points="${[...Array(60)].map((_, i) => { const b = wire(r * Math.sin(i * Math.PI / 30), r * Math.cos(i * Math.PI / 30)), p = project(H, b.x, b.y); return p.x.toFixed(1) + ',' + p.y.toFixed(1); }).join(' ')}"/>`).join('');
 function cricketTable() {
   const N = [20, 19, 18, 17, 16, 15, 25], mk = k => k ? `<svg viewBox="0 0 20 20" class="mk" role="img" aria-label="${k} Treffer"><path d="M4 16L16 4${k > 1 ? 'M4 4L16 16' : ''}"/>${k > 2 ? '<circle cx="10" cy="10" r="8.5"/>' : ''}</svg>` : '<span class="nomk">·</span>';
   return `<div class="scroll"><table class="cricket"><thead><tr><th></th>${N.map(n => `<th>${n === 25 ? 'Bull' : n}</th>`).join('')}<th>Punkte</th></tr></thead><tbody>${G.players.map((q, i) => `<tr class="${i === S.cur ? 'on' : ''}"><th>${esc(q.name)}</th>${N.map(n => `<td>${mk(S.P[i].marks[n])}</td>`).join('')}<td><b>${S.P[i].pts}</b></td></tr>`).join('')}</tbody></table></div>`;
@@ -514,7 +531,7 @@ const ask = (t, p, yes, f) => { confirmYes = f; openSheet(`<h2>${t}</h2><p>${p}<
 
 const DO = {
   toggleAuth() { mode = mode === 'new' ? 'login' : 'new'; render(); }, guest() { store.guest(); view = 'play'; render(); },
-  start: begin, undo, next, close: closeSheet, yes() { const f = confirmYes; closeSheet(); f?.(); },
+  start: begin, undo, next, bigShot, close: closeSheet, yes() { const f = confirmYes; closeSheet(); f?.(); },
   calib: () => openCalib(view), recal: () => openCalib('game'), shoot, calGo, calLive() { const c = calib; Object.assign(c, { live: true, H: null, hit: null, fine: null, cx: C.cam.W / 2, cy: C.cam.Ht / 2 }); c.z = c.z0; render(); scout(c, true); }, calHelp, lens: pickLens, calRetry: () => openCalib(calib.back), async light() { await C.setLight(!C.cam.light); if (calib) render(); }, calOk: () => calDone(true), calBack: () => calDone(false), turnL: () => turn(-1), turnR: () => turn(1),
   camOn() { G.cam = true; ls.set('active', G); input = 'cam'; render(); camStart(); },
   resumeGame() { G = ls.get('active'); if (G) enter(); },
